@@ -3,14 +3,15 @@ import { useStore } from '../store.js';
 import { clickSlot, clickChest, clickArmor, HOTBAR, SIZE, CHEST_SIZE } from '../game/inventory.js';
 import { itemName, ITEMS } from '../game/blocks.js';
 import { Slot, ItemStack } from './Slot.jsx';
-import { RECIPES, canCraft, craft } from '../game/crafting.js';
+import { recipes, canCraft, craft } from '../game/crafting.js';
 
 function Crafting({ game }) {
   useStore((s) => s.slots); // re-render when the inventory changes
+  const mode = useStore((s) => s.mode);
   return (
     <div className="crafting">
       <h3>Crafting</h3>
-      {RECIPES.map((r) => {
+      {recipes(mode).map((r) => {
         const ok = canCraft(r);
         return (
           <div key={r.out[0]} className={`recipe${ok ? '' : ' off'}`}>
@@ -31,7 +32,7 @@ function Crafting({ game }) {
           </div>
         );
       })}
-      <p className="hint">Logs come from trees, apples from leaves. Gold and diamond lie deep and need an iron pickaxe.</p>
+      <p className="hint">{mode === 'duplo' ? 'Brown bricks come from tree trunks, lime from treetops.' : 'Logs come from trees, apples from leaves.'} Gold and diamond lie deep and need an iron pickaxe.</p>
     </div>
   );
 }

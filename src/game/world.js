@@ -3,6 +3,8 @@
 import {
   AIR, GRASS, DIRT, STONE, SAND, LOG, LEAVES, WATER, SNOW, BEDROCK,
   COAL_ORE, IRON_ORE, GOLD_ORE, DIAMOND_ORE, GRAVEL, SOLID, COBBLE, PLANKS, GLASS, BRICK, BLOCKS,
+  DUPLO_RED, DUPLO_BLUE, DUPLO_YELLOW, DUPLO_GREEN, DUPLO_WHITE, DUPLO_ORANGE, DUPLO_BROWN, DUPLO_LIME,
+  DUPLO_GREY, DUPLO_TAN,
 } from './blocks.js';
 import { makeNoise2D, makeNoise3D, fbm2, mulberry32 } from './noise.js';
 
@@ -96,7 +98,8 @@ export class World {
     return null;
   }
 
-  async generate(seed, onProgress) {
+  /** duplo = the Duplo world: the same land rebuilt from Duplo bricks, no villages, two big towers */
+  async generate(seed, onProgress, duplo = false) {
     this.data.fill(0);
     this.edits.clear();
     this.lights.clear();
@@ -104,6 +107,7 @@ export class World {
     this.chests.clear();
     const heights = new Int16Array(W * D);
     const gen = new RegionGen();
+    gen.noStructures = duplo;
     for (let r = 0; r < REGIONS.length; r++) {
       const reg = REGIONS[r];
       const report = (f, msg) => onProgress?.(((r + Math.min(1, f)) / REGIONS.length) * 0.9, `${reg.name}: ${msg}`);
@@ -125,6 +129,7 @@ export class World {
     this.bridge(heights, c, c, c, R + c);         // Green Hills - Archipelago
     this.bridge(heights, c, R + c, R + c, R + c); // Archipelago - Desert
     this.bridge(heights, R + c, c, R + c, R + c); // Flatlands - Desert
+    if (duplo) await this.duploify(heights, onProgress);
 
     // --- column tops for the mesher ---
     for (let i = 0; i < W * D; i++) {
@@ -184,15 +189,103 @@ export class World {
     }
   }
 
+  /** swap every natural block for its Duplo brick, then build the two towers */
+  async duploify(heights, onProgress) {
+    const map = new Uint8Array(256).map((_, i) => i);
+    map[GRASS] = DUPLO_GREEN; map[DIRT] = DUPLO_TAN; map[STONE] = DUPLO_GREY; map[COBBLE] = DUPLO_GREY;
+    map[GRAVEL] = DUPLO_GREY; map[SAND] = DUPLO_YELLOW; map[SNOW] = DUPLO_WHITE; map[LOG] = DUPLO_BROWN;
+    map[LEAVES] = DUPLO_LIME; map[PLANKS] = DUPLO_ORANGE; map[BRICK] = DUPLO_RED; map[GLASS] = DUPLO_WHITE;
+    const d = this.data, rows = 64, step = rows * W * H;
+    for (let i = 0; i < d.length; i += step) {
+      const end = Math.min(d.length, i + step);
+      for (let j = i; j < end; j++) d[j] = map[d[j]];
+      onProgress?.(0.92 + (i / d.length) * 0.02, 'Snapping bricks together…');
+      await yieldFrame();
+    }
+    const c = R / 2;
+    this.towers = [
+      this.duploTower(heights, c - 20, c - 3, 'east', [DUPLO_RED, DUPLO_YELLOW, DUPLO_BLUE, DUPLO_WHITE]),
+      this.duploTower(heights, c + 13, c - 3, 'west', [DUPLO_BLUE, DUPLO_WHITE, DUPLO_RED, DUPLO_YELLOW]),
+    ];
+  }
+
+  /** a 7x7 striped Duplo tower with a door, windows, a spiral stair inside, battlements and a flag */
+  duploTower(heights, x0, z0, door, colors) {
+    const S = 7, TH = 22;
+    // local (lx, lz) with the door at local (3, 0), turned so the door faces `door`
+    const at = (lx, lz) => (door === 'east' ? [x0 + S - 1 - lz, z0 + lx] : [x0 + lz, z0 + S - 1 - lx]);
+    const put = (lx, y, lz, b) => {
+      const [x, z] = at(lx, lz);
+      if (x >= 0 && z >= 0 && x < W && z < D && y > 0 && y < H) this.data[(z * W + x) * H + y] = b;
+    };
+    let base = WATER_LEVEL + 1;
+    for (let lz = 0; lz < S; lz++) for (let lx = 0; lx < S; lx++) {
+      const [x, z] = at(lx, lz);
+      base = Math.max(base, heights[z * W + x]);
+    }
+    base = Math.min(base, H - TH - 8);
+    // clear the air around it (and a path out of the door), fill the ground under it
+    for (let lz = -4; lz <= S; lz++) for (let lx = -1; lx <= S; lx++) {
+      const inside = lx >= 0 && lx < S && lz >= 0 && lz < S;
+      const path = lz < 0 && lx >= 2 && lx <= 4;
+      if (!inside && !path && lz < -1) continue;
+      for (let y = base + 1; y <= base + TH + 8; y++) put(lx, y, lz, AIR);
+      if (inside || path) {
+        for (let y = base; y > 0; y--) {
+          const [x, z] = at(lx, lz);
+          const cur = this.data[(z * W + x) * H + y];
+          if (y < base && cur !== AIR && cur !== WATER) break;
+          put(lx, y, lz, inside ? DUPLO_GREY : DUPLO_ORANGE);
+        }
+      }
+    }
+    // walls: stripes two bricks tall
+    for (let y = base + 1; y <= base + TH; y++) {
+      const col = colors[Math.floor((y - base - 1) / 2) % colors.length];
+      for (let k = 0; k < S; k++) {
+        for (const [lx, lz] of [[k, 0], [k, S - 1], [0, k], [S - 1, k]]) {
+          const mid = k === 3, level = y - base;
+          if (mid && lz === 0 && lx === 3 && level <= 2) { put(lx, y, lz, AIR); continue; } // the door
+          if (mid && level % 5 === 0 && level < TH) { put(lx, y, lz, AIR); continue; }      // windows
+          put(lx, y, lz, col);
+        }
+      }
+    }
+    // spiral stair round the inside wall, one brick higher each step
+    const ring = [];
+    for (let i = 1; i <= 5; i++) ring.push([i, 1]);
+    for (let i = 2; i <= 5; i++) ring.push([5, i]);
+    for (let i = 4; i >= 1; i--) ring.push([i, 5]);
+    for (let i = 4; i >= 2; i--) ring.push([1, i]);
+    const off = 10; // puts the step inside the door high up, so the doorway stays open
+    const stepAt = (level) => ring[(level - 1 + off) % ring.length];
+    for (let level = 1; level < TH; level++) {
+      const [lx, lz] = stepAt(level);
+      put(lx, base + level, lz, DUPLO_ORANGE);
+    }
+    // roof deck with a hole over the last steps, then battlements
+    const top = base + TH;
+    for (let lz = 1; lz < S - 1; lz++) for (let lx = 1; lx < S - 1; lx++) put(lx, top, lz, colors[0]);
+    for (let level = TH - 3; level < TH; level++) { const [lx, lz] = stepAt(level); put(lx, top, lz, AIR); }
+    for (let k = 0; k < S; k += 2) {
+      for (const [lx, lz] of [[k, 0], [k, S - 1], [0, k], [S - 1, k]]) put(lx, top + 1, lz, colors[(k / 2) % colors.length]);
+    }
+    // flag pole with a flag
+    for (let y = top + 1; y <= top + 5; y++) put(3, y, 3, DUPLO_WHITE);
+    for (let y = top + 4; y <= top + 5; y++) for (let lx = 4; lx <= 5; lx++) put(lx, y, 3, colors[2]);
+    const [cx, cz] = at(3, 3);
+    return { x: cx, z: cz };
+  }
+
   /** a grassy spot near the middle of the Green Hills (the same place older versions used) */
-  findSpawn() {
+  findSpawn(ground = GRASS) {
     const cx = R / 2, cz = R / 2;
     for (let r = 0; r < R / 2; r += 2) {
       for (let k = 0; k < 24; k++) {
         const a = (k / 24) * Math.PI * 2;
         const x = Math.floor(cx + Math.cos(a) * r), z = Math.floor(cz + Math.sin(a) * r);
         const y = this.tops[z * W + x];
-        if (this.get(x, y, z) === GRASS) return { x: x + 0.5, y: y + 1, z: z + 0.5 };
+        if (this.get(x, y, z) === ground) return { x: x + 0.5, y: y + 1, z: z + 0.5 };
       }
     }
     return { x: cx + 0.5, y: H - 4, z: cz + 0.5 };
@@ -313,7 +406,7 @@ class RegionGen {
     // --- structures: cottages + ruined towers ---
     onProgress?.(0.93, 'Building villages…');
     await yieldFrame();
-    this.placeStructures(heights, rnd);
+    if (!this.noStructures) this.placeStructures(heights, rnd);
 
     this.heights = heights;
   }
@@ -542,7 +635,8 @@ class RegionGen {
 
     onProgress?.(0.95, 'Building villages…');
     await yieldFrame();
-    if (kind === 'flat') this.placeStructures(heights, rnd, GRASS, [40, 4]);
+    if (this.noStructures) { /* the Duplo world has only its two towers */ }
+    else if (kind === 'flat') this.placeStructures(heights, rnd, GRASS, [40, 4]);
     else if (kind === 'desert') this.placeStructures(heights, rnd, SAND, [6, 14]);
     else this.placeStructures(heights, rnd, GRASS, [12, 3]);
     this.heights = heights;

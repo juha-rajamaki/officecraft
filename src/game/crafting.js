@@ -4,8 +4,10 @@ import {
   LAMP, TORCH, CHEST, BED, LADDER, LOG, LEAVES, COAL, IRON, GOLD, DIAMOND, APPLE, GOLDEN_APPLE, DOOR,
   AXE, SHOVEL, IRON_PICKAXE, IRON_SWORD, IRON_AXE, IRON_SHOVEL,
   DIAMOND_PICKAXE, DIAMOND_SWORD, DIAMOND_AXE, DIAMOND_SHOVEL, IRON_ARMOR, GOLD_ARMOR, DIAMOND_ARMOR,
+  DUPLO_BROWN, DUPLO_LIME,
 } from './blocks.js';
 import * as inv from './inventory.js';
+import { store } from '../store.js';
 
 export const RECIPES = [
   { out: [TORCH, 4], in: [[COAL, 1], [LOG, 1]] },
@@ -40,4 +42,13 @@ export function craft(r) {
   for (const [id, n] of r.in) inv.removeItem(id, n);
   inv.addItem(r.out[0], r.out[1]);
   return true;
+}
+
+// the Duplo world has no logs or leaves: its trees are brown and lime Duplo bricks
+const DUPLO_SWAP = { [LOG]: DUPLO_BROWN, [LEAVES]: DUPLO_LIME };
+const DUPLO_RECIPES = RECIPES.map((r) => ({ ...r, in: r.in.map(([id, n]) => [DUPLO_SWAP[id] ?? id, n]) }));
+
+/** the recipe list for the world being played */
+export function recipes(mode = store.get().mode) {
+  return mode === 'duplo' ? DUPLO_RECIPES : RECIPES;
 }

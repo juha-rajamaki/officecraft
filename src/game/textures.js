@@ -4,7 +4,7 @@ import { mulberry32 } from './noise.js';
 import {
   BLOCKS, ITEMS, NT, PICKAXE, SWORD, IRON_PICKAXE, IRON_SWORD, COAL, IRON, AXE, SHOVEL, IRON_AXE, IRON_SHOVEL,
   DIAMOND_PICKAXE, DIAMOND_SWORD, DIAMOND_AXE, DIAMOND_SHOVEL, GOLD, DIAMOND, APPLE, GOLDEN_APPLE, DOOR,
-  IRON_ARMOR, GOLD_ARMOR, DIAMOND_ARMOR,
+  IRON_ARMOR, GOLD_ARMOR, DIAMOND_ARMOR, DUPLO_COLORS, DUPLO_TILE0,
 } from './blocks.js';
 
 // Sword pixel art (16x16, blade pointing up). Shared by the icon and the 3D hand model.
@@ -286,6 +286,30 @@ paint(30, (x, y) => {                                                   // ladde
   if (x === 2 || x === 3 || x === 12 || x === 13) return vary(WOOD_D, 0.1);
   if (x > 3 && x < 12 && y % 4 === 2) return vary(WOOD, 0.1);
   return CLEAR;
+});
+
+// Duplo bricks: glossy plastic, a 2x2 grid of round studs on top, a seam line round the sides
+const shade = (c, k) => [Math.min(255, c[0] * k), Math.min(255, c[1] * k), Math.min(255, c[2] * k)];
+DUPLO_COLORS.forEach(([, , c], k) => {
+  const top = DUPLO_TILE0 + k * 2;
+  paint(top, (x, y) => {
+    if (x === 0 || y === 0) return shade(c, 1.12);            // lit bevel
+    if (x === 15 || y === 15) return shade(c, 0.72);          // shadowed bevel
+    for (const [sx, sy] of [[4.5, 4.5], [11.5, 4.5], [4.5, 11.5], [11.5, 11.5]]) {
+      const dx = x - sx, dy = y - sy, d = Math.hypot(dx, dy);
+      if (d < 2.4) return dx + dy < -1.2 ? shade(c, 1.35) : dx + dy > 1.6 ? shade(c, 0.86) : shade(c, 1.08); // stud
+      if (d < 3.3 && dx + dy > 0) return shade(c, 0.7);       // stud's shadow on the brick
+    }
+    return shade(c, 0.97 + (rnd() - 0.5) * 0.03);
+  });
+  paint(top + 1, (x, y) => {
+    if (y === 0) return shade(c, 1.18);                       // top edge catches the light
+    if (y === 15) return shade(c, 0.55);                      // seam to the brick below
+    if (x === 0) return shade(c, 1.05);
+    if (x === 15) return shade(c, 0.78);
+    if (y < 4 && x > 1 && x < 6) return shade(c, 1.1);        // a soft glossy highlight
+    return shade(c, 0.9 - y * 0.008);
+  });
 });
 
 actx.putImageData(img, 0, 0);

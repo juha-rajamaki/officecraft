@@ -1,15 +1,30 @@
 // Inventory rules: 36 slots, stacks of 64, a few infinite stacks, tools stack to 1.
 // Also an armor slot and, while one is open, a chest's 27 slots.
 import { store } from '../store.js';
-import { PICKAXE, SWORD, PLANKS, COBBLE, GLASS, BRICK, APPLE, maxStack, isArmor } from './blocks.js';
+import {
+  PICKAXE, SWORD, PLANKS, COBBLE, GLASS, BRICK, APPLE, maxStack, isArmor,
+  DUPLO_RED, DUPLO_BLUE, DUPLO_YELLOW, DUPLO_GREEN, DUPLO_WHITE, DUPLO_ORANGE,
+} from './blocks.js';
 
 export const HOTBAR = 9;
 export const SIZE = 36;
 export const CHEST_SIZE = 27;
 
-export function defaultSlots() {
+/** infinite starter stacks of building bricks, per world mode */
+export const STARTER_BLOCKS = {
+  original: [PLANKS, COBBLE, GLASS, BRICK],
+  duplo: [DUPLO_RED, DUPLO_BLUE, DUPLO_YELLOW, DUPLO_GREEN, DUPLO_WHITE, DUPLO_ORANGE],
+};
+
+export function defaultSlots(mode = 'original') {
   const s = Array(SIZE).fill(null);
   s[0] = { id: PICKAXE, count: 1 };
+  if (mode === 'duplo') {
+    s[1] = { id: SWORD, count: 1 };
+    STARTER_BLOCKS.duplo.forEach((id, k) => { s[2 + k] = { id, count: 1, inf: true }; });
+    s[8] = { id: APPLE, count: 3 };
+    return s;
+  }
   s[1] = { id: SWORD, count: 1 };
   s[2] = { id: PLANKS, count: 1, inf: true };
   s[3] = { id: COBBLE, count: 1, inf: true };

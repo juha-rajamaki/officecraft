@@ -2,12 +2,13 @@
 // block the player changed, the inventory and the player state. Stored in IndexedDB, which is
 // browser-local and works on a static host such as GitHub Pages (no server needed).
 import { W, D, H, R } from './world.js';
-import { isBlock, isItem, isArmor, maxStack, AIR, LAMP, TORCH, PLANKS, COBBLE, GLASS, BRICK } from './blocks.js';
-import { SIZE, HOTBAR, CHEST_SIZE } from './inventory.js';
+import { isBlock, isItem, isArmor, maxStack, AIR, LAMP, TORCH } from './blocks.js';
+import { SIZE, HOTBAR, CHEST_SIZE, STARTER_BLOCKS } from './inventory.js';
 
 const DB = 'officecraft-save'; // unique: all Pages projects on one github.io domain share storage
 const STORE = 'saves';
-const KEY = 'world';
+const KEYS = { original: 'world', duplo: 'duplo-world' }; // one save per world mode
+const MODES = ['original', 'duplo'];
 const VERSION = 2;       // v2: the world grew from one 512x512 map to four (1024x1024)
 const VOXELS = W * D * H;
 const V1_VOXELS = R * R * H;
@@ -16,7 +17,7 @@ const fromV1 = (i) => { const y = i % H, col = (i - y) / H; return ((Math.floor(
 const MAX_EDITS = 500_000; // far beyond normal play; keeps a hostile import from exhausting memory
 const MAX_LAMPS = 5000;     // lamp/torch light is baked per chunk; bound the work a save can cause
 const MAX_CHESTS = 4000;
-const INF_BLOCKS = new Set([PLANKS, COBBLE, GLASS, BRICK]); // the only infinite stacks a new world has
+const INF_BLOCKS = { original: new Set(STARTER_BLOCKS.original), duplo: new Set(STARTER_BLOCKS.duplo) }; // the only infinite stacks a new world has
 
 function openDb() {
   return new Promise((resolve, reject) => {
@@ -48,14 +49,14 @@ const num = (v, lo, hi) => typeof v === 'number' && Number.isFinite(v) && v >= l
 const vec = (p) => p && typeof p === 'object' && num(p.x, 1, W - 1) && num(p.y, 1, H + 60) && num(p.z, 1, D - 1);
 
 /** a validated copy of a slot array of exactly n entries, or null; allowInf = starter infinite stacks */
-function slotList(arr, n, allowInf) {
+function slotList(arr, n, infSet) {
   if (!Array.isArray(arr) || arr.length !== n) return null;
   const out = [];
   for (const s of arr) {
     if (s === null) { out.push(null); continue; }
     if (!s || typeof s !== 'object' || !isItem(s.id) || !int(s.count, 1, maxStack(s.id))) return null;
     const slot = { id: s.id, count: s.count };
-    if (allowInf && s.inf === true && INF_BLOCKS.has(s.id)) slot.inf = true;
+    if (infSet && s.inf === true && infSet.has(s.id)) slot.inf = true;
     out.push(slot);
   }
   return out;
@@ -68,6 +69,8 @@ export function validateSave(raw) {
   const maxIndex = (v1 ? V1_VOXELS : VOXELS) - 1;
   const index = (i) => (v1 ? fromV1(i) : i);
   if (!int(raw.seed, -(2 ** 31), 2 ** 32)) return null;
+  const mode = raw.mode === undefined ? 'original' : raw.mode; // older saves are all the original world
+  if (!MODES.includes(mode) || (v1 && mode !== 'original')) return null;
   if (!vec(raw.pos) || !vec(raw.spawn)) return null;
   if (!num(raw.yaw, -1e6, 1e6) || !num(raw.pitch, -Math.PI, Math.PI)) return null;
   if (!num(raw.time, 0, 1) || !int(raw.health, 1, 20) || !int(raw.selected, 0, HOTBAR - 1)) return null;
@@ -84,7 +87,7 @@ export function validateSave(raw) {
     edits.push([index(i), id]);
   }
 
-  const slots = slotList(raw.slots, SIZE, true);
+  const slots = slotList(raw.slots, SIZE, INF_BLOCKS[mode]);
   if (!slots) return null;
 
   // added later: older saves have no hunger, armor or chests
@@ -101,7 +104,7 @@ export function validateSave(raw) {
     const seen = new Set();
     for (const c of raw.chests) {
       if (!Array.isArray(c) || c.length !== 2 || !int(c[0], 0, maxIndex) || seen.has(c[0])) return null;
-      const cs = slotList(c[1], CHEST_SIZE, false);
+      const cs = slotList(c[1], CHEST_SIZE, null);
       if (!cs) return null;
       seen.add(c[0]);
       chests.push([index(c[0]), cs]);
@@ -110,16 +113,17 @@ export function validateSave(raw) {
 
   const p = (v) => ({ x: v.x, y: v.y, z: v.z });
   return {
-    v: VERSION, seed: raw.seed, edits, slots, selected: raw.selected,
+    v: VERSION, mode, seed: raw.seed, edits, slots, selected: raw.selected,
     pos: p(raw.pos), spawn: p(raw.spawn), yaw: raw.yaw, pitch: raw.pitch,
     time: raw.time, health: raw.health, hunger, armor, chests, savedAt: num(raw.savedAt, 0, 1e15) ? raw.savedAt : 0,
   };
 }
 
 /** the stored save (already validated), or null */
-export async function readSave() {
+export async function readSave(mode = 'original') {
   try {
-    return validateSave(await run('readonly', (s) => s.get(KEY)));
+    const save = validateSave(await run('readonly', (s) => s.get(Object.hasOwn(KEYS, mode) ? KEYS[mode] : KEYS.original)));
+    return save && save.mode === mode ? save : null;
   } catch {
     return null;
   }
@@ -128,7 +132,7 @@ export async function readSave() {
 /** returns true if it was written */
 export async function writeSave(save) {
   try {
-    await run('readwrite', (s) => s.put(save, KEY));
+    await run('readwrite', (s) => s.put(save, Object.hasOwn(KEYS, save.mode) ? KEYS[save.mode] : KEYS.original));
     return true;
   } catch {
     return false;
@@ -141,7 +145,7 @@ export function downloadSave(save) {
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
-  a.download = 'officecraft-save.json';
+  a.download = save.mode === 'duplo' ? 'officecraft-duplo-save.json' : 'officecraft-save.json';
   document.body.appendChild(a);
   a.click();
   a.remove();

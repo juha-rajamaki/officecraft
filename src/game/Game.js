@@ -8,14 +8,14 @@ import {
 } from './textures.js';
 import {
   AIR, WATER, BLOCKS, ITEMS, SOLID, LEAVES, CHEST, BED, APPLE, DOOR, DOOR_B, DOOR_T, DOOR_B_OPEN, DOOR_T_OPEN,
-  isBlock, isSword, isTool, isFood, isArmor,
+  NT, GRASS, DUPLO_GREEN, DUPLO_LIME, isBlock, isSword, isTool, isFood, isArmor,
 } from './blocks.js';
 import { hashString } from './noise.js';
 import { store, toast } from '../store.js';
 import * as inv from './inventory.js';
 import { Hand } from './hand.js';
 import { Mobs } from './mobs.js';
-import { Enemies } from './enemies.js';
+import { Enemies, KINDS } from './enemies.js';
 import { Sound } from './sound.js';
 import { writeSave, downloadSave } from './save.js';
 import { createTerrainMaterials, createSky, GradeShader } from './shaders.js';
@@ -164,7 +164,7 @@ export class Game {
       [W / 2, -big / 2, W, big],
       [W / 2, D + big / 2, W, big],
     ];
-    const waterU = (9.5) / 32; // centre of the water tile in the atlas
+    const waterU = (9.5) / NT; // centre of the water tile in the atlas
     for (const [cx, cz, sw, sd] of strips) {
       const g = new THREE.PlaneGeometry(sw, sd, Math.ceil(sw / 64), Math.ceil(sd / 64));
       g.rotateX(-Math.PI / 2);
@@ -312,6 +312,7 @@ export class Game {
   }
 
   dispose() {
+    if (this.started && !this.dead) this.save(); // keep progress when a dev hot reload replaces the game
     cancelAnimationFrame(this.raf);
     window.removeEventListener('resize', this.onResize);
     document.removeEventListener('keydown', this.onKeyDown);
@@ -330,14 +331,20 @@ export class Game {
   }
 
   // ---------------- public API ----------------
-  /** start a new world ({ seedText }) or continue a validated save ({ save }) */
-  async start({ seedText, save } = {}) {
+  /** start a new world ({ seedText, mode }) or continue a validated save ({ save });
+   *  mode 'duplo' = the Duplo world (Duplo bricks, two towers, dinosaurs) */
+  async start({ seedText, save, mode = 'original' } = {}) {
     this.sound.unlock(); // called from the Play click, so audio is allowed
     const seed = save ? save.seed : seedText ? hashString(seedText) : (Math.random() * 2 ** 31) | 0;
     this.seed = seed;
-    store.set({ screen: 'loading', progress: 0, status: 'Shaping the land…' });
+    this.mode = save ? save.mode : mode === 'duplo' ? 'duplo' : 'original';
+    const duplo = this.mode === 'duplo';
+    this.enemies.setMode(this.mode);
+    this.mobs.ground = duplo ? DUPLO_GREEN : GRASS;
+    this.mobs.lureId = duplo ? DUPLO_LIME : LEAVES;
+    store.set({ screen: 'loading', mode: this.mode, progress: 0, status: duplo ? 'Opening the brick box…' : 'Shaping the land…' });
     await nextFrame();
-    await this.world.generate(seed, (progress, status) => store.set({ progress, status }));
+    await this.world.generate(seed, (progress, status) => store.set({ progress, status }), duplo);
     if (save) {
       store.set({ status: 'Restoring your changes…' });
       this.world.applyEdits(save.edits);
@@ -347,7 +354,7 @@ export class Game {
       }
     }
 
-    const s = save ? save.pos : this.world.findSpawn();
+    const s = save ? save.pos : this.world.findSpawn(duplo ? DUPLO_GREEN : GRASS);
     this.spawnPoint = save ? { ...save.spawn } : { ...s };
     Object.assign(this.player.pos, s);
     this.player.vel.x = this.player.vel.y = this.player.vel.z = 0;
@@ -378,7 +385,7 @@ export class Game {
     }
 
     store.set({
-      slots: save ? save.slots : inv.defaultSlots(),
+      slots: save ? save.slots : inv.defaultSlots(this.mode),
       selected: save ? save.selected : 0,
       armor: save ? save.armor : null,
       cursor: null, inventoryOpen: false, chest: null, progress: 1,
@@ -406,7 +413,7 @@ export class Game {
     if (st.cursor) { const j = slots.indexOf(null); if (j >= 0) slots[j] = st.cursor; }
     const p = this.player.pos;
     return {
-      v: 2, seed: this.seed, savedAt: Date.now(),
+      v: 2, mode: this.mode, seed: this.seed, savedAt: Date.now(),
       edits: [...this.world.edits],
       slots, selected: st.selected,
       pos: { x: p.x, y: Math.max(-16, Math.min(H + 60, p.y)), z: p.z }, spawn: { ...this.spawnPoint },
@@ -492,16 +499,17 @@ export class Game {
     if (relock) this.lock();
   }
 
-  /** paint the whole world, seen from above, into a canvas (one pixel per `scale` blocks) */
-  drawMap(canvas, scale = 2) {
-    const n = W / scale;
-    canvas.width = canvas.height = n;
-    const g = canvas.getContext('2d');
-    const img = g.createImageData(n, n);
+  /** paint an n x n top-down view starting at world (x0, z0), one pixel per `scale` blocks; outside the world is dark */
+  paintTerrain(img, x0, z0, n, scale) {
     const cols = blockColors();
     const w = this.world;
     for (let mz = 0; mz < n; mz++) for (let mx = 0; mx < n; mx++) {
-      const x = mx * scale, z = mz * scale;
+      const x = Math.floor(x0 + mx * scale), z = Math.floor(z0 + mz * scale);
+      const o = (mz * n + mx) * 4;
+      if (x < 0 || z < 0 || x >= W || z >= D) {
+        img.data[o] = 12; img.data[o + 1] = 18; img.data[o + 2] = 32; img.data[o + 3] = 255;
+        continue;
+      }
       const top = w.tops[z * W + x];
       let y = top;
       while (y > 0 && w.data[(z * W + x) * H + y] === AIR) y--;
@@ -518,9 +526,17 @@ export class Game {
         const nz = Math.max(0, z - scale), nx = Math.max(0, x - scale);
         k = 0.92 + Math.max(-0.3, Math.min(0.3, (y - w.tops[nz * W + nx]) * 0.08)) + (y - WATER_LEVEL) * 0.004;
       }
-      const o = (mz * n + mx) * 4;
       img.data[o] = c[0] * k; img.data[o + 1] = c[1] * k; img.data[o + 2] = c[2] * k; img.data[o + 3] = 255;
     }
+  }
+
+  /** paint the whole world, seen from above, into a canvas (one pixel per `scale` blocks) */
+  drawMap(canvas, scale = 2) {
+    const n = W / scale;
+    canvas.width = canvas.height = n;
+    const g = canvas.getContext('2d');
+    const img = g.createImageData(n, n);
+    this.paintTerrain(img, 0, 0, n, scale);
     g.putImageData(img, 0, 0);
     // borders between the maps
     g.strokeStyle = 'rgba(255,255,255,0.35)';
@@ -529,6 +545,27 @@ export class Game {
     g.moveTo(n / 2, 0); g.lineTo(n / 2, n); g.moveTo(0, n / 2); g.lineTo(n, n / 2);
     g.stroke();
     return { size: W, player: { ...this.player.pos }, yaw: this.player.yaw, spawn: { ...this.spawnPoint } };
+  }
+
+  /** paint the area around the player (n x n blocks, player in the middle) for the corner minimap */
+  drawMinimap(canvas, n = 96) {
+    if (canvas.width !== n) canvas.width = canvas.height = n;
+    const g = canvas.getContext('2d');
+    if (this.minimapImg?.width !== n) this.minimapImg = g.createImageData(n, n);
+    const img = this.minimapImg;
+    const px = Math.floor(this.player.pos.x), pz = Math.floor(this.player.pos.z);
+    const half = Math.floor(n / 2);
+    this.paintTerrain(img, px - half, pz - half, n, 1);
+    g.putImageData(img, 0, 0);
+    // borders between the maps
+    g.strokeStyle = 'rgba(255,255,255,0.35)';
+    g.setLineDash([3, 3]);
+    g.beginPath();
+    const bx = W / 2 - (px - half) + 0.5, bz = D / 2 - (pz - half) + 0.5;
+    if (bx >= 0 && bx <= n) { g.moveTo(bx, 0); g.lineTo(bx, n); }
+    if (bz >= 0 && bz <= n) { g.moveTo(0, bz); g.lineTo(n, bz); }
+    g.stroke();
+    return { x: px, z: pz };
   }
 
   closeInventory(relock) {
@@ -681,7 +718,8 @@ export class Game {
           fps: this.fps,
           x: p.x.toFixed(1), y: p.y.toFixed(1), z: p.z.toFixed(1),
           clock: `${String(Math.floor(hours)).padStart(2, '0')}:${String(Math.floor((hours % 1) * 60)).padStart(2, '0')}`,
-          target: this.enemyTarget ? `Gloom 👁 (${Math.max(0, this.enemyTarget.hp)} HP)`
+          target: this.enemyTarget
+            ? `${this.enemies.nameOf(this.enemyTarget)} ${KINDS[this.enemyTarget.kind].icon} (${Math.max(0, this.enemyTarget.hp)} HP)`
             : this.mobTarget ? 'Mossling 🌱' : this.target ? BLOCKS[this.target.id].name : null,
           chunks: this.chunks.size,
         },
@@ -760,13 +798,13 @@ export class Game {
             this.sound.swing();
             if (this.enemies.damage(e, ITEMS[heldId].damage, this.player.pos)) {
               this.sound.enemyDie(ep);
-              toast('Gloom defeated!');
+              toast(`${this.enemies.nameOf(e)} defeated!`);
             } else this.sound.hitEnemy(ep);
           }
         } else {
           this.hand.swing = 1;
           this.sound.swing();
-          toast('Only a sword can hurt the Gloom!');
+          toast(`Only a sword can hurt the ${this.enemies.nameOf(this.enemyTarget)}!`);
         }
       } else if (this.mobTarget) {
         this.mobs.bonk(this.mobTarget, this.player.pos);
@@ -780,7 +818,7 @@ export class Game {
     this.mouse.leftPressed = false;
     this.mobs.update(dt, this.player, heldId, this.light, 1 - this.dayAmt);
     if (store.get().monsters) this.enemies.update(dt, this.player, this.dayAmt, (dmg, from) => this.hurt(dmg, from));
-    else if (this.enemies.list.length) { this.enemies.clear(); this.enemyTarget = null; } // peaceful: no Glooms
+    else if (this.enemies.list.length) { this.enemies.clear(); this.enemyTarget = null; } // peaceful: no Glooms or dinosaurs
 
     // hold T to fast-forward time (handy for reaching the night)
     if (this.keys.has('KeyT')) this.time = (this.time + (dt * 40) / DAY_LEN) % 1;
@@ -930,7 +968,7 @@ export class Game {
     this.rebuildFor(t.x, t.z, t.id);
     this.sound.breakBlock(t.id);
     const drops = [[def.drop ?? t.id, 1]];
-    if (t.id === LEAVES && Math.random() < 0.1) drops.push([APPLE, 1]);
+    if ((t.id === LEAVES || (t.id === DUPLO_LIME && this.mode === 'duplo')) && Math.random() < 0.1) drops.push([APPLE, 1]);
     if (t.id === CHEST) {
       const key = (t.z * W + t.x) * H + t.y;
       for (const s of this.world.chests.get(key) ?? []) if (s) drops.push([s.id, s.count]);
@@ -1007,7 +1045,7 @@ export class Game {
     if (this.dayAmt > 0.35) { toast('Respawn point set. You can only sleep at night.'); return; }
     const p = this.player.pos;
     if (this.enemies.list.some((e) => !e.dying && Math.hypot(e.body.pos.x - p.x, e.body.pos.z - p.z) < 10)) {
-      toast("Respawn point set. You can't sleep with a Gloom nearby!");
+      toast(`Respawn point set. You can't sleep with a ${this.mode === 'duplo' ? 'dinosaur' : 'Gloom'} nearby!`);
       return;
     }
     this.time = 0.02; // sunrise

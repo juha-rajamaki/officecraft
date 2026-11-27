@@ -3,7 +3,7 @@
 import {
   GRASS, DIRT, STONE, COBBLE, SAND, LOG, LEAVES, PLANKS, GLASS, BRICK, SNOW, BEDROCK,
   COAL_ORE, IRON_ORE, GRAVEL, LAMP, TORCH, CHEST, GOLD_ORE, DIAMOND_ORE, BED, DOOR_B, DOOR_T,
-  DOOR_B_OPEN, DOOR_T_OPEN, LADDER, DOOR,
+  DOOR_B_OPEN, DOOR_T_OPEN, LADDER, DOOR, DUPLO_COLORS,
 } from './blocks.js';
 
 // block id -> material family
@@ -17,6 +17,7 @@ MAT[GRAVEL] = 'gravel';
 MAT[SNOW] = 'snow';
 MAT[GLASS] = 'glass';
 MAT[LAMP] = 'glass';
+for (const [id] of DUPLO_COLORS) MAT[id] = 'wood'; // hollow plastic: a woody clack
 
 // f = band-pass centre, q = resonance, dur = decay (s), g = loudness, tone = optional pitched knock (Hz)
 const MATS = {

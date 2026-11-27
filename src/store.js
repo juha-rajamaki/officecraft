@@ -19,6 +19,7 @@ function createStore(initial) {
 
 export const store = createStore({
   screen: 'menu',        // 'menu' | 'loading' | 'game'
+  mode: 'original',      // 'original' | 'duplo' (Duplo bricks + dinosaurs)
   progress: 0,
   status: '',
   slots: Array(36).fill(null), // 0-8 hotbar, 9-35 backpack

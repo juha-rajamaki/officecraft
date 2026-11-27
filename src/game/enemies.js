@@ -8,13 +8,20 @@ import { mulberry32 } from './noise.js';
 import { W, D, H } from './world.js';
 import { AIR, WATER } from './blocks.js';
 
+//
+// In the Duplo world the Glooms are replaced by dinosaurs: quick little Raptors and big, slow
+// T-Rexes. Dinosaurs roam the surface by day and night (daylight doesn't hurt them).
 const MAX = 10;
 export const GLOOM_HP = 12;
-const SPEED = 3.3;
-const ATTACK_DMG = 3;          // 1.5 hearts
-const ATTACK_RANGE = 1.5;
 const ATTACK_COOLDOWN = 1.1;
 const AGGRO = 22;
+
+// hp, speed (blocks/s), dmg (half-hearts), range, hit box half-width + height, model scale
+export const KINDS = {
+  gloom: { name: 'Gloom', icon: '👁', hp: GLOOM_HP, speed: 3.3, dmg: 3, range: 1.5, hw: 0.35, h: 2.0 },
+  raptor: { name: 'Raptor', icon: '🦖', hp: 10, speed: 4.4, dmg: 2, range: 1.6, hw: 0.4, h: 1.45, scale: 0.55 },
+  rex: { name: 'T-Rex', icon: '🦖', hp: 26, speed: 3.0, dmg: 5, range: 2.4, hw: 0.6, h: 2.6, scale: 1 },
+};
 
 export class Enemies {
   constructor(scene, world) {
@@ -29,6 +36,73 @@ export class Enemies {
     this.eyeMat = new THREE.MeshBasicMaterial({ color: 0xc77dff });
     this.pupilMat = new THREE.MeshBasicMaterial({ color: 0x14001f });
     this.hurtMat = new THREE.MeshBasicMaterial({ color: 0xff3344 });
+    this.dinos = false;
+    // dinosaur skins: [base colour, belly, stripes]; the materials are dimmed with daylight every frame
+    const mat = (c) => { const m = new THREE.MeshBasicMaterial({ color: c }); m.userData.hex = c; return m; };
+    this.dinoMats = {
+      raptor: { skin: mat(0xc07a35), belly: mat(0xe8c48a), stripe: mat(0x6b3a17) },
+      rex: { skin: mat(0x4f7d33), belly: mat(0xa9c271), stripe: mat(0x2c4a1c) },
+    };
+    this.toothMat = mat(0xf4f1e4);
+    this.dinoEyeMat = mat(0xffd23a);
+    this.dinoPupilMat = mat(0x111111);
+    this.litMats = [...Object.values(this.dinoMats).flatMap((m) => Object.values(m)), this.toothMat];
+    this.litLevel = -1;
+  }
+
+  /** 'duplo' = dinosaurs instead of Glooms */
+  setMode(mode) {
+    if (this.dinos !== (mode === 'duplo')) this.clear();
+    this.dinos = mode === 'duplo';
+  }
+
+  nameOf(e) { return KINDS[e.kind].name; }
+
+  /** a blocky dinosaur facing +z, feet at y = 0 (T-Rex size; Raptors are scaled down) */
+  makeDino(kind) {
+    const M = this.dinoMats[kind];
+    const root = new THREE.Group();
+    const model = new THREE.Group(); root.add(model);
+    model.scale.setScalar(KINDS[kind].scale);
+    const parts = [];
+    const add = (mat, sx, sy, sz, x, y, z, parent = model) => {
+      const m = new THREE.Mesh(this.box, mat);
+      m.scale.set(sx, sy, sz); m.position.set(x, y, z);
+      parent.add(m); parts.push(m);
+      return m;
+    };
+    const pivot = (x, y, z, parent = model) => { const g = new THREE.Group(); g.position.set(x, y, z); parent.add(g); return g; };
+    const legs = [-1, 1].map((s) => {
+      const p = pivot(s * 0.3, 1.25, -0.1);
+      add(M.skin, 0.34, 0.7, 0.5, 0, -0.35, 0, p);        // thigh
+      add(M.skin, 0.24, 0.6, 0.24, 0, -0.95, 0.05, p);    // shin
+      add(M.stripe, 0.32, 0.12, 0.5, 0, -1.19, 0.15, p);  // foot
+      return p;
+    });
+    add(M.skin, 0.85, 0.9, 1.5, 0, 1.6, 0);               // body
+    add(M.belly, 0.7, 0.3, 1.2, 0, 1.18, 0.05);
+    for (const z of [-0.45, 0, 0.45]) add(M.stripe, 0.87, 0.12, 0.18, 0, 2.0, z); // back stripes
+    add(M.skin, 0.55, 0.65, 0.5, 0, 2.05, 0.75);          // neck
+    const head = pivot(0, 2.3, 0.95);
+    add(M.skin, 0.72, 0.55, 1.0, 0, 0.05, 0.4, head);     // skull
+    add(this.toothMat, 0.62, 0.08, 0.75, 0, -0.24, 0.48, head);
+    for (const s of [-1, 1]) {
+      add(this.dinoEyeMat, 0.06, 0.14, 0.14, s * 0.37, 0.15, 0.45, head);
+      add(this.dinoPupilMat, 0.03, 0.08, 0.06, s * 0.4, 0.15, 0.47, head);
+    }
+    const jaw = pivot(0, -0.2, 0.05, head);
+    add(M.belly, 0.62, 0.2, 0.9, 0, -0.12, 0.42, jaw);
+    add(this.toothMat, 0.52, 0.07, 0.65, 0, 0.0, 0.45, jaw);
+    const arms = [-1, 1].map((s) => {
+      const p = pivot(s * 0.42, 1.75, 0.6);
+      add(M.skin, 0.12, 0.36, 0.12, 0, -0.15, 0.08, p);
+      return p;
+    });
+    const tail = pivot(0, 1.65, -0.75);
+    add(M.skin, 0.62, 0.62, 0.9, 0, 0, -0.45, tail);
+    add(M.skin, 0.42, 0.42, 0.8, 0, -0.1, -1.2, tail);
+    add(M.stripe, 0.26, 0.26, 0.7, 0, -0.2, -1.85, tail);
+    return { root, parts, legs, arms, head, jaw, tail };
   }
 
   makeModel() {
@@ -61,12 +135,12 @@ export class Enemies {
     return { root, parts, legs, arms, head };
   }
 
-  spawnAt(x, y, z, underground) {
+  spawnAt(x, y, z, underground, kind = 'gloom') {
     const body = new Player();
     body.pos = { x, y, z };
-    const model = this.makeModel();
+    const model = kind === 'gloom' ? this.makeModel() : this.makeDino(kind);
     const e = {
-      body, ...model, hp: GLOOM_HP, cooldown: 0, hurt: 0, walk: 0,
+      body, ...model, kind, hp: KINDS[kind].hp, cooldown: 0, hurt: 0, walk: 0,
       underground, dying: 0, wander: this.rnd() * Math.PI * 2, wanderT: 0,
     };
     model.root.position.set(x, y, z);
@@ -81,7 +155,12 @@ export class Enemies {
     const x = Math.floor(px + Math.cos(a) * r), z = Math.floor(pz + Math.sin(a) * r);
     if (x < 2 || z < 2 || x >= W - 2 || z >= D - 2) return;
     const top = w.tops[z * W + x];
-    if (night && this.rnd() < 0.7) {
+    if (this.dinos) {
+      // dinosaurs live on the surface, day and night
+      const g = w.get(x, top, z);
+      if (g === WATER || g === AIR || w.get(x, top + 1, z) !== AIR || w.get(x, top + 2, z) !== AIR) return;
+      this.spawnAt(x + 0.5, top + 1, z + 0.5, false, this.rnd() < 0.7 ? 'raptor' : 'rex');
+    } else if (night && this.rnd() < 0.7) {
       // surface
       const g = w.get(x, top, z);
       if (g === WATER || g === AIR || w.get(x, top + 1, z) !== AIR || w.get(x, top + 2, z) !== AIR) return;
@@ -100,9 +179,9 @@ export class Enemies {
     const box = new THREE.Box3(), ray = new THREE.Ray(origin, dir), hit = new THREE.Vector3();
     for (const e of this.list) {
       if (e.dying) continue;
-      const p = e.body.pos;
-      box.min.set(p.x - 0.35, p.y, p.z - 0.35);
-      box.max.set(p.x + 0.35, p.y + 2.0, p.z + 0.35);
+      const p = e.body.pos, k = KINDS[e.kind];
+      box.min.set(p.x - k.hw, p.y, p.z - k.hw);
+      box.max.set(p.x + k.hw, p.y + k.h, p.z + k.hw);
       if (ray.intersectBox(box, hit)) {
         const d = hit.distanceTo(origin);
         if (d <= maxD && (!best || d < best.dist)) best = { enemy: e, dist: d };
@@ -119,6 +198,8 @@ export class Enemies {
     const l = Math.hypot(dx, dz) || 1;
     e.body.vel.x = (dx / l) * 9; e.body.vel.z = (dz / l) * 9; e.body.vel.y = 5;
     e.stun = 0.35;
+    // a dinosaur that gets hit gives up the hunt: it runs off for a moment, then just wanders
+    if (e.kind !== 'gloom') { e.calm = true; e.flee = 3; }
     if (e.hp <= 0) { e.dying = 0.6; return true; }
     return false;
   }
@@ -135,11 +216,12 @@ export class Enemies {
   /** onHit(damage, fromPos) is called when a Gloom lands a hit on the player */
   update(dt, player, day, onHit) {
     const pp = player.pos;
+    this.clock = (this.clock || 0) + dt;
     const night = day < 0.35;
 
     this.spawnTimer -= dt;
     if (this.spawnTimer <= 0) {
-      this.spawnTimer = night ? 1.5 : 4;
+      this.spawnTimer = this.dinos ? (night ? 2.5 : 3.5) : night ? 1.5 : 4;
       if (this.list.length < MAX) this.trySpawn(pp.x, pp.z, night);
     }
 
@@ -161,7 +243,7 @@ export class Enemies {
         continue;
       }
       // surface Glooms dissolve in daylight
-      if (!e.underground && day > 0.6) {
+      if (!e.underground && day > 0.6 && e.kind === 'gloom') {
         e.dying = 0.6;
         this.sfx?.enemyDie({ x: b.pos.x, y: b.pos.y + 1, z: b.pos.z }, true);
         continue;
@@ -172,8 +254,10 @@ export class Enemies {
       e.stun = Math.max(0, (e.stun || 0) - dt);
 
       // --- brain ---
+      const k = KINDS[e.kind];
       let forward = 0, jump = false;
-      const chasing = dist < AGGRO && Math.abs(dy) < 8;
+      e.flee = Math.max(0, (e.flee || 0) - dt);
+      const chasing = !e.calm && dist < AGGRO && Math.abs(dy) < 8;
       if (chasing && e.stun <= 0) {
         e.growlT = (e.growlT ?? this.rnd() * 2) - dt;
         if (e.growlT <= 0) {
@@ -183,15 +267,19 @@ export class Enemies {
       }
       if (e.stun > 0) {
         forward = 0;
+      } else if (e.flee > 0) {
+        b.yaw = Math.atan2(dx, dz); // straight away from the player
+        forward = k.speed / 4.3;
+        jump = b.hitWall;
       } else if (chasing) {
         b.yaw = Math.atan2(-dx, -dz); // Player.update moves along -sin/-cos(yaw)
-        forward = dist > 1.1 ? SPEED / 4.3 : 0;
+        forward = dist > Math.max(1.1, k.range - 0.5) ? k.speed / 4.3 : 0;
         jump = b.hitWall;
-        if (dist < ATTACK_RANGE && Math.abs(dy) < 1.6 && e.cooldown <= 0) {
+        if (dist < k.range && Math.abs(dy) < 1.6 && e.cooldown <= 0) {
           e.cooldown = ATTACK_COOLDOWN;
           e.lunge = 0.25;
           this.sfx?.enemyAttack({ x: b.pos.x, y: b.pos.y + 1.5, z: b.pos.z });
-          onHit(ATTACK_DMG, b.pos);
+          onHit(k.dmg, b.pos);
         }
       } else {
         e.wanderT -= dt;
@@ -213,16 +301,31 @@ export class Enemies {
       e.lunge = Math.max(0, (e.lunge || 0) - dt);
       const reach = e.lunge > 0 ? -0.6 : 0;
       e.arms[0].rotation.x = -swing * 0.3 + reach; e.arms[1].rotation.x = swing * 0.3 + reach;
-      e.head.rotation.z = Math.sin(e.walk * 0.5) * 0.08; // creepy head tilt
+      if (e.jaw) {
+        e.jaw.rotation.x = e.lunge > 0 ? 0.6 : 0.08 + Math.max(0, Math.sin(this.clock * 1.3 + e.wander)) * 0.15; // snap!
+        e.tail.rotation.y = Math.sin(e.walk * 0.5) * 0.25;
+        e.head.rotation.x = Math.sin(e.walk) * 0.05;
+      } else e.head.rotation.z = Math.sin(e.walk * 0.5) * 0.08; // creepy head tilt
       e.root.position.set(b.pos.x, b.pos.y, b.pos.z);
       e.root.rotation.y = b.yaw + Math.PI; // model faces +z, movement faces -z
-      for (const m of e.parts) {
-        if (m.material === this.eyeMat || m.material === this.pupilMat) continue;
+      const hurtNow = e.hurt > 0;
+      if (hurtNow !== !!e.wasHurt) for (const m of e.parts) {
+        if (m.material === this.eyeMat || m.material === this.pupilMat || m.material === this.dinoPupilMat) continue;
         const base = m.userData.base ?? (m.userData.base = m.material);
-        m.material = e.hurt > 0 ? this.hurtMat : base;
+        m.material = hurtNow ? this.hurtMat : base;
       }
+      e.wasHurt = hurtNow;
     }
 
+    // dinosaurs are lit like the world around them
+    if (this.dinos) {
+      const light = 0.15 + 0.85 * day;
+      if (Math.abs(light - this.litLevel) > 0.005) {
+        this.litLevel = light;
+        for (const m of this.litMats) m.color.setHex(m.userData.hex).multiplyScalar(light);
+      }
+      this.dinoEyeMat.color.setHex(0xffd23a).multiplyScalar(0.6 + (1 - day) * 1.8); // eyes shine at night
+    }
     // the eye always glows (strongly at night so bloom catches it)
     this.eyeMat.color.setHex(0xc77dff).multiplyScalar(1.4 + (1 - day) * 2.5);
   }

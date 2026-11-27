@@ -44,6 +44,8 @@ export class Mobs {
     this.sproutMat = new THREE.MeshBasicMaterial({ color: 0x9be05a });
     this.flowerMat = new THREE.MeshBasicMaterial({ color: 0xffd34d });
     this.box = new THREE.BoxGeometry(1, 1, 1);
+    this.ground = GRASS;  // the block Mosslings spawn on (green Duplo in the Duplo world)
+    this.lureId = LEAVES; // held to make them follow
   }
 
   makeModel() {
@@ -80,7 +82,7 @@ export class Mobs {
     const xi = Math.floor(x), zi = Math.floor(z);
     if (xi < 2 || zi < 2 || xi >= W - 2 || zi >= D - 2) return false;
     const y = w.tops[zi * W + xi];
-    if (w.get(xi, y, zi) !== GRASS || w.get(xi, y + 1, zi) !== 0 || w.get(xi, y + 2, zi) !== 0) return false;
+    if (w.get(xi, y, zi) !== this.ground || w.get(xi, y + 1, zi) !== 0 || w.get(xi, y + 2, zi) !== 0) return false;
     const model = this.makeModel();
     const mob = {
       pos: new THREE.Vector3(xi + 0.5, y + 1, zi + 0.5),
@@ -162,7 +164,7 @@ export class Mobs {
       }
     }
 
-    const lure = heldId === LEAVES;
+    const lure = heldId === this.lureId;
     for (const m of this.list) {
       const dx = pp.x - m.pos.x, dz = pp.z - m.pos.z;
       const dist = Math.hypot(dx, dz);

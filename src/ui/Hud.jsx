@@ -5,6 +5,7 @@ import { itemIcon } from '../game/textures.js';
 import { Slot } from './Slot.jsx';
 import { Inventory } from './Inventory.jsx';
 import { MapView } from './MapView.jsx';
+import { Minimap } from './Minimap.jsx';
 import { Controls } from './Controls.jsx';
 import { Sensitivity, PostFxToggle, Volume, MonstersToggle } from './Sensitivity.jsx';
 
@@ -99,11 +100,12 @@ function DamageFlash() {
 }
 
 function Death({ game }) {
+  const duplo = useStore((s) => s.mode === 'duplo');
   return (
     <div className="screen death">
       <div className="death-box">
         <h1>You died!</h1>
-        <p>Watch out for the Gloom at night, and keep your belly full…</p>
+        <p>{duplo ? 'Watch out for the dinosaurs' : 'Watch out for the Gloom at night'}, and keep your belly full…</p>
         <button className="btn" onClick={() => game.current.respawn()}>Respawn</button>
       </div>
     </div>
@@ -166,6 +168,7 @@ export function Hud({ game }) {
       <Hearts />
       <Hunger />
       <Hotbar />
+      {!mapOpen && <Minimap game={game} />}
       {open && <Inventory game={game} />}
       {dead && <Death game={game} />}
       {mapOpen && <MapView game={game} />}

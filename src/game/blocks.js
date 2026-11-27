@@ -3,6 +3,24 @@ export const AIR = 0, GRASS = 1, DIRT = 2, STONE = 3, COBBLE = 4, SAND = 5, LOG 
   LEAVES = 7, WATER = 8, PLANKS = 9, GLASS = 10, BRICK = 11, SNOW = 12, BEDROCK = 13,
   COAL_ORE = 14, IRON_ORE = 15, GRAVEL = 16, LAMP = 19, TORCH = 20, CHEST = 21, GOLD_ORE = 22,
   DIAMOND_ORE = 23, BED = 24, DOOR_B = 25, DOOR_T = 26, DOOR_B_OPEN = 27, DOOR_T_OPEN = 28, LADDER = 29;
+// Duplo bricks (the Duplo world): big chunky plastic bricks in toy colours
+export const DUPLO_RED = 40, DUPLO_BLUE = 41, DUPLO_YELLOW = 42, DUPLO_GREEN = 43, DUPLO_WHITE = 44,
+  DUPLO_ORANGE = 45, DUPLO_BROWN = 46, DUPLO_LIME = 47, DUPLO_GREY = 48, DUPLO_TAN = 49;
+/** [id, name, rgb]; tiles: top = DUPLO_TILE0 + 2k, side = +1 */
+export const DUPLO_COLORS = [
+  [DUPLO_RED, 'Red', [214, 38, 38]],
+  [DUPLO_BLUE, 'Blue', [30, 96, 204]],
+  [DUPLO_YELLOW, 'Yellow', [250, 200, 24]],
+  [DUPLO_GREEN, 'Green', [44, 150, 62]],
+  [DUPLO_WHITE, 'White', [240, 240, 236]],
+  [DUPLO_ORANGE, 'Orange', [246, 128, 24]],
+  [DUPLO_BROWN, 'Brown', [120, 74, 40]],
+  [DUPLO_LIME, 'Lime', [140, 200, 50]],
+  [DUPLO_GREY, 'Grey', [150, 154, 160]],
+  [DUPLO_TAN, 'Tan', [216, 186, 130]],
+];
+export const DUPLO_TILE0 = 31;
+export const isDuplo = (id) => id >= DUPLO_RED && id <= DUPLO_TAN;
 export const PICKAXE = 100;
 export const SWORD = 101;
 export const COAL = 102, IRON = 103, IRON_SWORD = 104, IRON_PICKAXE = 105;
@@ -10,7 +28,7 @@ export const AXE = 106, SHOVEL = 107, IRON_AXE = 108, IRON_SHOVEL = 109;
 export const DIAMOND_PICKAXE = 110, DIAMOND_SWORD = 111, DIAMOND_AXE = 112, DIAMOND_SHOVEL = 113;
 export const GOLD = 114, DIAMOND = 115, APPLE = 116, GOLDEN_APPLE = 117, DOOR = 118;
 export const IRON_ARMOR = 119, GOLD_ARMOR = 120, DIAMOND_ARMOR = 121;
-export const NT = 32; // tiles in the texture atlas strip
+export const NT = 64; // tiles in the texture atlas strip
 
 // tex = [top, side, bottom] tile indices in the atlas; hardness = seconds to mine with the right stone-age tool
 // tool = which tool mines it fast (pick/axe/shovel); tier = pickaxe tier needed (2 = iron, 3 = diamond)
@@ -46,6 +64,10 @@ def(DOOR_T, 'Door', [10, 28, 10], { hardness: 0.5, tool: 'axe', cutout: true, dr
 def(DOOR_B_OPEN, 'Door', 29, { hardness: 0.5, tool: 'axe', cutout: true, solid: false, drop: DOOR, door: true, noCaps: true });
 def(DOOR_T_OPEN, 'Door', 29, { hardness: 0.5, tool: 'axe', cutout: true, solid: false, drop: DOOR, door: true, noCaps: true });
 def(LADDER, 'Ladder', 30, { hardness: 0.3, tool: 'axe', cutout: true, solid: false, climb: true, flatIcon: true, noCaps: true });
+DUPLO_COLORS.forEach(([id, name], k) => {
+  const t = DUPLO_TILE0 + k * 2;
+  def(id, `${name} Duplo`, [t, t + 1, t + 1], { hardness: 0.4, duplo: true }); // any tool pulls a brick off
+});
 
 // Fast lookup tables
 export const OPAQUE = new Uint8Array(256);

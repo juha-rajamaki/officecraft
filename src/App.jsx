@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react';
 import { Game } from './game/Game.js';
-import { useStore } from './store.js';
+import { useStore, store } from './store.js';
 import { StartScreen } from './ui/StartScreen.jsx';
 import { LoadingScreen } from './ui/LoadingScreen.jsx';
 import { Hud } from './ui/Hud.jsx';
@@ -14,6 +14,8 @@ export default function App() {
     const g = new Game(mount.current);
     game.current = g;
     if (import.meta.env.DEV) window.__game = g; // handy for debugging in the console
+    // a dev hot reload swaps in a fresh, empty game: go back to the menu instead of playing in a void
+    if (store.get().screen !== 'menu') store.set({ screen: 'menu', locked: false, mapOpen: false, inventoryOpen: false, dead: false });
     return () => g.dispose();
   }, []);
 
@@ -22,7 +24,7 @@ export default function App() {
       <div ref={mount} className="game-root" />
       {screen === 'menu' && (
         <StartScreen
-          onPlay={(seedText) => game.current.start({ seedText })}
+          onPlay={(seedText, mode) => game.current.start({ seedText, mode })}
           onContinue={(save) => game.current.start({ save })}
         />
       )}

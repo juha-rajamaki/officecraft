@@ -31,9 +31,10 @@ export function PostFxToggle() {
 
 export function MonstersToggle() {
   const on = useStore((s) => s.monsters);
+  const label = useStore((s) => (s.screen === 'menu' ? 'Monsters (Glooms / dinosaurs)' : s.mode === 'duplo' ? 'Dinosaurs' : 'Monsters (Glooms)'));
   return (
     <label className="sens" onClick={(e) => e.stopPropagation()} onMouseDown={(e) => e.stopPropagation()}>
-      <span>Monsters (Glooms)</span>
+      <span>{label}</span>
       <input type="checkbox" checked={on} onChange={(e) => setMonsters(e.target.checked)} />
       <b>{on ? 'ON' : 'OFF'}</b>
     </label>
