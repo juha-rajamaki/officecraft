@@ -32,13 +32,13 @@ export const store = createStore({
   debug: null,
   underwater: false,
   flying: false,
+  metro: null,           // { riding, name, ... } on board or on a platform (see Metro.info), else null
   health: 20,            // half-hearts (20 = 10 hearts)
   hunger: 20,            // half-drumsticks (20 = full)
   armor: null,           // worn armor stack ({ id, count: 1 }) or null
   chest: null,           // the open chest: { key: voxel index, slots: [27] } or null
   hurtId: 0,             // increments on every hit (drives the red flash)
   dead: false,
-  sensitivity: loadSensitivity(), // 0.2 – 3, multiplier on mouse look
   postfx: loadFlag('officecraft.postfx', true), // bloom + colour grading
   volume: loadVolume(),  // 0 – 1, master sound volume
   monsters: loadFlag('officecraft.monsters', true), // false = peaceful: no Glooms spawn
@@ -77,20 +77,6 @@ export function setPostfx(on) {
 export function setMonsters(on) {
   store.set({ monsters: on });
   try { localStorage.setItem('officecraft.monsters', on ? '1' : '0'); } catch { /* ignore */ }
-}
-
-function loadSensitivity() {
-  try {
-    const v = parseFloat(localStorage.getItem('officecraft.sensitivity'));
-    return v >= 0.2 && v <= 3 ? v : 1;
-  } catch {
-    return 1;
-  }
-}
-
-export function setSensitivity(v) {
-  store.set({ sensitivity: v });
-  try { localStorage.setItem('officecraft.sensitivity', String(v)); } catch { /* ignore */ }
 }
 
 export function useStore(selector) {

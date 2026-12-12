@@ -7,7 +7,9 @@ A block-building survival game in the browser: dig, build and survive the night.
 ## Features
 
 - Four connected maps: Green Hills, Flatlands, Archipelago and Desert, joined by bridges across the sea
+- Choose which of the four maps a new game starts on
 - Press **M** for a map of all four, showing where you are and your respawn point
+- A metro around the edges of the Flatlands: 16 stations, trains with opening doors, and room to walk about on board while it moves
 - Caves, ores, villages and ruined towers
 - Day/night cycle, Mosslings by day and the Gloom at night
 - Sound effects and ambience, all synthesised in the browser
@@ -17,7 +19,7 @@ A block-building survival game in the browser: dig, build and survive the night.
 - Crafting: torches, lamps, chests, doors, ladders, beds, tools, armor and golden apples
 - Hunger: eat apples (they drop from leaves) to keep healing; an empty stomach starts to hurt
 - Beds set your respawn point and let you sleep through the night; armor blocks part of the damage
-- Saving: the world autosaves in your browser (IndexedDB), and Export/Import moves a save between devices
+- Saving: the world autosaves in your browser (IndexedDB); continue it or start a new one from the menu
 
 ## Credits
 

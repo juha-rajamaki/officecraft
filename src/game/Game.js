@@ -7,8 +7,8 @@ import {
   makeAtlasTexture, makeCrackTextures, makeSunTexture, makeMoonTexture, makeCloudTexture, blockColors,
 } from './textures.js';
 import {
-  AIR, WATER, BLOCKS, ITEMS, SOLID, LEAVES, CHEST, BED, APPLE, DOOR, DOOR_B, DOOR_T, DOOR_B_OPEN, DOOR_T_OPEN,
-  NT, GRASS, DUPLO_GREEN, DUPLO_LIME, isBlock, isSword, isTool, isFood, isArmor,
+  AIR, WATER, COBBLE, BLOCKS, ITEMS, SOLID, LEAVES, CHEST, BED, APPLE, DOOR, DOOR_B, DOOR_T, DOOR_B_OPEN, DOOR_T_OPEN,
+  NT, GRASS, SAND, DUPLO_GREEN, DUPLO_YELLOW, DUPLO_LIME, isBlock, isSword, isTool, isFood, isArmor,
 } from './blocks.js';
 import { hashString } from './noise.js';
 import { store, toast } from '../store.js';
@@ -17,7 +17,9 @@ import { Hand } from './hand.js';
 import { Mobs } from './mobs.js';
 import { Enemies, KINDS } from './enemies.js';
 import { Sound } from './sound.js';
-import { writeSave, downloadSave } from './save.js';
+import { writeSave } from './save.js';
+import { Metro } from './metro.js';
+import { STATIONS, LENGTH, pointAt } from './track.js';
 import { createTerrainMaterials, createSky, GradeShader } from './shaders.js';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
@@ -88,9 +90,12 @@ export class Game {
     this.mobTarget = null;
     this.enemies = new Enemies(this.scene, this.world);
     this.enemyTarget = null;
+    this.metro = new Metro(this.scene, this.world);
+    this.metroInfoT = 0;
     this.sound = new Sound(store.get().volume);
     this.mobs.sfx = this.sound;
     this.enemies.sfx = this.sound;
+    this.metro.sfx = this.sound;
     this.unsubVolume = store.subscribe(() => {
       const v = store.get().volume;
       if (v !== this.sound.volume) this.sound.setVolume(v);
@@ -245,6 +250,8 @@ export class Game {
     this.onKeyDown = (e) => {
       if (store.get().screen !== 'game') return;
       this.sound.unlock();
+      // Ctrl is "fly down": keep Ctrl+S, Ctrl+D... from opening browser dialogs while playing
+      if (this.locked && e.ctrlKey) e.preventDefault();
       if (e.code === 'KeyM' && !store.get().inventoryOpen) { this.toggleMap(); return; }
       if (store.get().mapOpen) {
         if (e.code === 'Escape') this.closeMap(false);
@@ -263,9 +270,13 @@ export class Game {
       if (/^Digit[1-9]$/.test(e.code)) this.select(Number(e.code.slice(5)) - 1);
     };
     this.onKeyUp = (e) => this.keys.delete(e.code);
+    // Ctrl+W (fly down + forward) closes the tab and can't be blocked, so have the browser ask first
+    this.onBeforeUnload = (e) => {
+      if (this.locked && (this.keys.has('ControlLeft') || this.keys.has('ControlRight'))) e.preventDefault();
+    };
     this.onMouseMove = (e) => {
       if (!this.locked) return;
-      const sens = 0.0022 * store.get().sensitivity;
+      const sens = 0.0022; // radians per pixel
       this.player.yaw -= e.movementX * sens;
       this.player.pitch -= e.movementY * sens;
       this.player.pitch = Math.max(-Math.PI / 2 + 0.01, Math.min(Math.PI / 2 - 0.01, this.player.pitch));
@@ -300,6 +311,7 @@ export class Game {
     };
 
     window.addEventListener('resize', this.onResize);
+    window.addEventListener('beforeunload', this.onBeforeUnload);
     document.addEventListener('keydown', this.onKeyDown);
     document.addEventListener('keyup', this.onKeyUp);
     document.addEventListener('mousemove', this.onMouseMove);
@@ -315,6 +327,7 @@ export class Game {
     if (this.started && !this.dead) this.save(); // keep progress when a dev hot reload replaces the game
     cancelAnimationFrame(this.raf);
     window.removeEventListener('resize', this.onResize);
+    window.removeEventListener('beforeunload', this.onBeforeUnload);
     document.removeEventListener('keydown', this.onKeyDown);
     document.removeEventListener('keyup', this.onKeyUp);
     document.removeEventListener('mousemove', this.onMouseMove);
@@ -331,9 +344,9 @@ export class Game {
   }
 
   // ---------------- public API ----------------
-  /** start a new world ({ seedText, mode }) or continue a validated save ({ save });
+  /** start a new world ({ seedText, mode, region }; region = the kind of map to start on) or continue a validated save ({ save });
    *  mode 'duplo' = the Duplo world (Duplo bricks, two towers, dinosaurs) */
-  async start({ seedText, save, mode = 'original' } = {}) {
+  async start({ seedText, save, mode = 'original', region = 'hills' } = {}) {
     this.sound.unlock(); // called from the Play click, so audio is allowed
     const seed = save ? save.seed : seedText ? hashString(seedText) : (Math.random() * 2 ** 31) | 0;
     this.seed = seed;
@@ -354,7 +367,9 @@ export class Game {
       }
     }
 
-    const s = save ? save.pos : this.world.findSpawn(duplo ? DUPLO_GREEN : GRASS);
+    const startMap = REGIONS.find((r) => r.kind === region) ?? REGIONS[0];
+    const ground = startMap.kind === 'desert' ? (duplo ? DUPLO_YELLOW : SAND) : duplo ? DUPLO_GREEN : GRASS;
+    const s = save ? save.pos : this.world.findSpawn(ground, startMap);
     this.spawnPoint = save ? { ...save.spawn } : { ...s };
     Object.assign(this.player.pos, s);
     this.player.vel.x = this.player.vel.y = this.player.vel.z = 0;
@@ -373,6 +388,8 @@ export class Game {
       this.player.airMaxY = this.player.pos.y;
     }
     this.saveTimer = 0;
+    this.metro.reset();
+    store.set({ metro: null });
     this.updateCamera();
 
     store.set({ status: 'Building chunks…' });
@@ -411,7 +428,8 @@ export class Game {
     // an item held by the mouse in the inventory belongs in the save too
     const slots = st.slots.slice();
     if (st.cursor) { const j = slots.indexOf(null); if (j >= 0) slots[j] = st.cursor; }
-    const p = this.player.pos;
+    // trains aren't saved: someone on board continues from the nearest platform
+    const p = this.metro.ride ? this.metro.saveSpot(this.player.pos) : this.player.pos;
     return {
       v: 2, mode: this.mode, seed: this.seed, savedAt: Date.now(),
       edits: [...this.world.edits],
@@ -440,10 +458,6 @@ export class Game {
     writeSave(this.snapshot()).then((ok) => { if (!ok && !this.saveWarned) { this.saveWarned = true; toast('Could not save (browser storage blocked?)'); } });
   }
 
-  exportSave() {
-    if (this.started) downloadSave(this.snapshot());
-  }
-
   lock() {
     this.sound.unlock();
     const p = this.renderer.domElement.requestPointerLock();
@@ -455,6 +469,15 @@ export class Game {
     store.set({ selected: i });
   }
 
+  setFlying(on) {
+    const p = this.player;
+    p.flying = on;
+    if (on) p.vel.y = 0;
+    store.set({ flying: on });
+    this.sound.fly(on);
+    toast(on ? 'Flying ON  (Shift up · Ctrl or C down · land to stop)' : 'Flying OFF');
+  }
+
   // three quick Space taps toggle flying
   onSpaceTap() {
     const now = performance.now();
@@ -462,12 +485,8 @@ export class Game {
     this.spaceTaps.push(now);
     if (this.spaceTaps.length >= 3) {
       this.spaceTaps = [];
-      const p = this.player;
-      p.flying = !p.flying;
-      p.vel.y = p.flying ? 0 : p.vel.y;
-      store.set({ flying: p.flying });
-      this.sound.fly(p.flying);
-      toast(p.flying ? 'Flying ON  (Space up · Shift down)' : 'Flying OFF');
+      if (this.metro.ride) { toast("You can't fly inside the metro"); return; }
+      this.setFlying(!this.player.flying);
     }
   }
 
@@ -544,6 +563,16 @@ export class Game {
     g.beginPath();
     g.moveTo(n / 2, 0); g.lineTo(n / 2, n); g.moveTo(0, n / 2); g.lineTo(n, n / 2);
     g.stroke();
+    // the metro line and its stations
+    g.setLineDash([]);
+    g.strokeStyle = '#ff7a2a';
+    g.lineWidth = 3;
+    g.beginPath();
+    for (let s = 0, p = {}; s <= LENGTH; s += 4) { pointAt(s, p); g.lineTo(p.x / scale, p.z / scale); }
+    g.closePath();
+    g.stroke();
+    g.fillStyle = '#ffffff';
+    for (const st of STATIONS) g.fillRect(st.x / scale - 3, st.z / scale - 3, 6, 6);
     return { size: W, player: { ...this.player.pos }, yaw: this.player.yaw, spawn: { ...this.spawnPoint } };
   }
 
@@ -682,8 +711,10 @@ export class Game {
     const rawDt = (now - this.last) / 1000;
     const dt = Math.min(0.05, rawDt); // clamped for stable physics
     this.last = now;
+    const st = store.get();
+    // the start menu, the loading screen and the pause menu are silent
+    this.sound.setMuted(!this.started || st.screen !== 'game' || (!this.locked && !st.inventoryOpen && !st.mapOpen && !this.dead));
     if (this.started) {
-      const st = store.get();
       const paused = (!this.locked && !st.inventoryOpen) || this.dead;
       if (!paused) this.tick(dt);
       this.updateAmbience(dt, paused);
@@ -737,12 +768,28 @@ export class Game {
           strafe: (k.has('KeyD') ? 1 : 0) - (k.has('KeyA') ? 1 : 0),
           jump: k.has('Space'),
           sprint: k.has('ShiftLeft') || k.has('ShiftRight'),
+          down: k.has('ControlLeft') || k.has('ControlRight') || k.has('KeyC'),
         }
-      : { forward: 0, strafe: 0, jump: false, sprint: false };
-    const inWater = this.player.update(dt, input, this.world);
+      : { forward: 0, strafe: 0, jump: false, sprint: false, down: false };
+    this.metro.update(dt, this.player, this.light);
+    let inWater = false;
+    if (this.metro.ride) this.metro.move(dt, input, this.player);
+    else {
+      inWater = this.player.update(dt, input, this.world);
+      const met = this.metro.touch(this.player);
+      if (met === 'hit') { toast('Mind the train!'); this.hurt(4, null); }
+      if (met === 'board' && this.player.flying) this.setFlying(false);
+    }
+    if (this.player.flying && this.player.onGround) this.setFlying(false); // touched down
     this.updateCamera();
     this.sound.setListener(this.player.pos, EYE, this.player.yaw);
     this.movementSounds(dt, input, inWater);
+    this.metroInfoT -= dt;
+    if (this.metroInfoT <= 0) {
+      this.metroInfoT = 0.1;
+      const info = this.metro.info(this.player.pos);
+      if (JSON.stringify(info) !== JSON.stringify(store.get().metro)) store.set({ metro: info });
+    }
 
     // say so when walking onto another map
     const reg = regionAt(this.player.pos.x, this.player.pos.z);
@@ -774,13 +821,14 @@ export class Game {
     // what are we looking at?
     const dir = this.camera.getWorldDirection(this._dir);
     const c = this.camera.position;
-    this.target = this.world.raycast(c.x, c.y, c.z, dir.x, dir.y, dir.z, REACH);
+    // the walls of a carriage are in the way of the world outside
+    this.target = this.metro.ride ? null : this.world.raycast(c.x, c.y, c.z, dir.x, dir.y, dir.z, REACH);
 
     // creatures in front of the block take priority
     const t = this.target;
     let nearest = t ? Math.hypot(t.x + 0.5 - c.x, t.y + 0.5 - c.y, t.z + 0.5 - c.z) - 0.5 : Infinity;
-    const mobHit = this.mobs.raycast(c, dir, REACH);
-    const enemyHit = this.enemies.raycast(c, dir, REACH);
+    const mobHit = this.metro.ride ? null : this.mobs.raycast(c, dir, REACH);
+    const enemyHit = this.metro.ride ? null : this.enemies.raycast(c, dir, REACH);
     this.mobTarget = null;
     this.enemyTarget = null;
     if (enemyHit && enemyHit.dist < nearest) { this.enemyTarget = enemyHit.enemy; nearest = enemyHit.dist; this.target = null; }
@@ -817,7 +865,7 @@ export class Game {
     }
     this.mouse.leftPressed = false;
     this.mobs.update(dt, this.player, heldId, this.light, 1 - this.dayAmt);
-    if (store.get().monsters) this.enemies.update(dt, this.player, this.dayAmt, (dmg, from) => this.hurt(dmg, from));
+    if (store.get().monsters) this.enemies.update(dt, this.player, this.dayAmt, (dmg, from) => { if (!this.metro.ride) this.hurt(dmg, from); }); // safe on board
     else if (this.enemies.list.length) { this.enemies.clear(); this.enemyTarget = null; } // peaceful: no Glooms or dinosaurs
 
     // hold T to fast-forward time (handy for reaching the night)
@@ -881,6 +929,7 @@ export class Game {
 
   respawn() {
     const s = this.spawnPoint;
+    this.metro.leave();
     Object.assign(this.player.pos, s);
     this.player.vel.x = this.player.vel.y = this.player.vel.z = 0;
     this.player.airMaxY = s.y;
@@ -1097,6 +1146,7 @@ export class Game {
 
   // ---------------- sound ----------------
   blockUnderFeet() {
+    if (this.metro.ride) return COBBLE; // a hard train floor
     const p = this.player.pos;
     return this.world.get(Math.floor(p.x), Math.floor(p.y - 0.1), Math.floor(p.z));
   }
@@ -1134,8 +1184,9 @@ export class Game {
       height: p.y,
       night: 1 - this.dayAmt,
       paused: paused || this.underwater,
-      underground: covered,
+      underground: covered || !!this.metro.ride,
     });
+    this.sound.metroRumble(paused || !this.started ? null : this.metro.rumble());
   }
 
   updateSky() {

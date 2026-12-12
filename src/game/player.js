@@ -104,8 +104,8 @@ export class Player {
       // climb with W or Space, hold Shift to stay put, otherwise slide down slowly
       v.y = input.jump || input.forward > 0 ? 3.4 : input.sprint ? 0 : Math.max(v.y - 30 * dt, -2.5);
     } else if (this.flying) {
-      // Space = up, Shift = down
-      const vy = ((input.jump ? 1 : 0) - (input.sprint ? 1 : 0)) * 8;
+      // Shift (or Space) = up, Ctrl = down
+      const vy = ((input.sprint || input.jump ? 1 : 0) - (input.down ? 1 : 0)) * 8;
       v.y += (vy - v.y) * k;
     } else if (inWater) {
       v.y -= 12 * dt;

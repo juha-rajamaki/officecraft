@@ -14,7 +14,7 @@ const VOXELS = W * D * H;
 const V1_VOXELS = R * R * H;
 /** a v1 voxel index (one 512-wide map) -> the same block in today's world; the old map is the Green Hills at 0,0 */
 const fromV1 = (i) => { const y = i % H, col = (i - y) / H; return ((Math.floor(col / R) * W) + (col % R)) * H + y; };
-const MAX_EDITS = 500_000; // far beyond normal play; keeps a hostile import from exhausting memory
+const MAX_EDITS = 500_000; // far beyond normal play; keeps a damaged save from exhausting memory
 const MAX_LAMPS = 5000;     // lamp/torch light is baked per chunk; bound the work a save can cause
 const MAX_CHESTS = 4000;
 const INF_BLOCKS = { original: new Set(STARTER_BLOCKS.original), duplo: new Set(STARTER_BLOCKS.duplo) }; // the only infinite stacks a new world has
@@ -137,37 +137,4 @@ export async function writeSave(save) {
   } catch {
     return false;
   }
-}
-
-/** download a save as a .json file */
-export function downloadSave(save) {
-  const blob = new Blob([JSON.stringify(save)], { type: 'application/json' });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = save.mode === 'duplo' ? 'officecraft-duplo-save.json' : 'officecraft-save.json';
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
-}
-
-const MAX_IMPORT_BYTES = 16 * 1024 * 1024;
-
-/** read a user-chosen file; resolves to a validated save or rejects with a readable message */
-export function readSaveFile(file) {
-  return new Promise((resolve, reject) => {
-    if (!file) { reject(new Error('No file chosen')); return; }
-    if (file.size > MAX_IMPORT_BYTES) { reject(new Error('File is too large to be a save')); return; }
-    const r = new FileReader();
-    r.onload = () => {
-      let parsed;
-      try { parsed = JSON.parse(r.result); } catch { reject(new Error('Not a valid save file')); return; }
-      const save = validateSave(parsed);
-      if (save) resolve(save);
-      else reject(new Error('Not a valid OfficeCraft save'));
-    };
-    r.onerror = () => reject(new Error('Could not read the file'));
-    r.readAsText(file);
-  });
 }

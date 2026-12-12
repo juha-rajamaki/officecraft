@@ -1,7 +1,9 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Controls } from './Controls.jsx';
-import { Sensitivity, MonstersToggle } from './Sensitivity.jsx';
-import { readSave, writeSave, downloadSave, readSaveFile } from '../game/save.js';
+import { MonsterIcon } from './MonsterIcon.jsx';
+import { useStore, setMonsters } from '../store.js';
+import { REGIONS } from '../game/world.js';
+import { readSave } from '../game/save.js';
 
 function savedWhen(t) {
   if (!t) return '';
@@ -9,36 +11,19 @@ function savedWhen(t) {
 }
 
 export function StartScreen({ onPlay, onContinue }) {
+  const monsters = useStore((s) => s.monsters);
   const [seed, setSeed] = useState('');
   const [mode, setMode] = useState('original'); // the original game is the default
+  const [region, setRegion] = useState(REGIONS[0].kind); // the map a new game starts on
   const [save, setSave] = useState(null);
-  const [msg, setMsg] = useState('');
-  const fileRef = useRef(null);
 
   useEffect(() => {
     let alive = true;
     setSave(null);
-    setMsg('');
     readSave(mode).then((s) => { if (alive) setSave(s); });
     return () => { alive = false; };
   }, [mode]);
-  const play = () => onPlay(seed.trim(), mode);
-
-  const onImport = async (e) => {
-    const file = e.target.files?.[0];
-    e.target.value = ''; // allow choosing the same file again
-    if (!file) return;
-    try {
-      const s = await readSaveFile(file);
-      if (s.mode !== mode) throw new Error(`That is a save of the ${s.mode === 'duplo' ? 'Duplo world' : 'original game'}: pick that world first`);
-      if (save && !window.confirm('Importing replaces your current saved world. Continue?')) return;
-      if (!(await writeSave(s))) throw new Error('Could not store the save (browser storage blocked?)');
-      setSave(s);
-      setMsg('Save imported. Press Continue.');
-    } catch (err) {
-      setMsg(err.message);
-    }
-  };
+  const play = () => onPlay(seed.trim(), mode, region);
 
   return (
     <div className="screen start">
@@ -46,6 +31,21 @@ export function StartScreen({ onPlay, onContinue }) {
       <div className="panel start-panel">
         <h1 className="logo">OFFICECRAFT</h1>
         <p className="tagline">{mode === 'duplo' ? 'click · stack · outrun the dinosaurs' : 'dig · build · survive the night'}</p>
+        <div className="mode-pick" role="radiogroup" aria-label="Monsters">
+          {[[true, 'With monsters'], [false, 'Without monsters']].map(([on, label]) => (
+            <button
+              key={label}
+              role="radio"
+              aria-checked={monsters === on}
+              aria-label={label}
+              title={label}
+              className={`btn small${monsters === on ? '' : ' secondary'}`}
+              onClick={() => setMonsters(on)}
+            >
+              <MonsterIcon dino={mode === 'duplo'} off={!on} />
+            </button>
+          ))}
+        </div>
         <div className="mode-pick" role="radiogroup" aria-label="World">
           {[['original', 'Original game'], ['duplo', 'Duplo world']].map(([m, label]) => (
             <button
@@ -70,6 +70,22 @@ export function StartScreen({ onPlay, onContinue }) {
             </p>
           </>
         )}
+        <div className="seed">
+          <span>{save ? 'New world starts in' : 'Start in'}</span>
+          <div className="mode-pick map-pick" role="radiogroup" aria-label="Start in">
+            {REGIONS.map((r) => (
+              <button
+                key={r.kind}
+                role="radio"
+                aria-checked={region === r.kind}
+                className={`btn small${region === r.kind ? '' : ' secondary'}`}
+                onClick={() => setRegion(r.kind)}
+              >
+                {r.name}
+              </button>
+            ))}
+          </div>
+        </div>
         <label className="seed">
           <span>World seed (optional)</span>
           <input
@@ -82,14 +98,6 @@ export function StartScreen({ onPlay, onContinue }) {
         <button className={`btn${save ? ' secondary' : ''}`} onClick={play} autoFocus={!save}>
           {save ? 'New world (replaces your save)' : 'Play'}
         </button>
-        <div className="save-row">
-          <button className="btn small secondary" onClick={() => fileRef.current?.click()}>Import save</button>
-          {save && <button className="btn small secondary" onClick={() => downloadSave(save)}>Export save</button>}
-          <input ref={fileRef} type="file" accept=".json,application/json" hidden onChange={onImport} />
-        </div>
-        {msg && <p className="continue-seed">{msg}</p>}
-        <MonstersToggle />
-        <Sensitivity />
         <Controls />
         <p className="credits">Built by Leevi · improved by borre</p>
       </div>

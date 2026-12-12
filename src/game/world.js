@@ -7,6 +7,7 @@ import {
   DUPLO_GREY, DUPLO_TAN,
 } from './blocks.js';
 import { makeNoise2D, makeNoise3D, fbm2, mulberry32 } from './noise.js';
+import { buildLine } from './track.js';
 
 export const R = 512;                       // size of one map
 export const W = R * 2, D = R * 2, H = 96, CS = 16, WATER_LEVEL = 32;
@@ -51,16 +52,21 @@ export class World {
     this.data[i] = b;
     this.edits.set(i, b);
     const ck = Math.floor(z / CS) * (W / CS) + Math.floor(x / CS);
-    if (BLOCKS[b]?.light) {
-      this.lights.add(i);
-      if (!this.lightChunks.has(ck)) this.lightChunks.set(ck, new Set());
-      this.lightChunks.get(ck).add(i);
-    } else if (this.lights.delete(i)) {
+    if (BLOCKS[b]?.light) this.addLight(x, y, z);
+    else if (this.lights.delete(i)) {
       const set = this.lightChunks.get(ck);
       set.delete(i);
       if (!set.size) this.lightChunks.delete(ck);
     }
     if (b !== AIR && y > this.tops[z * W + x]) this.tops[z * W + x] = y;
+  }
+
+  /** register a light-emitting block so the mesher lights its surroundings */
+  addLight(x, y, z) {
+    const i = (z * W + x) * H + y, ck = Math.floor(z / CS) * (W / CS) + Math.floor(x / CS);
+    this.lights.add(i);
+    if (!this.lightChunks.has(ck)) this.lightChunks.set(ck, new Set());
+    this.lightChunks.get(ck).add(i);
   }
 
   /** re-apply saved player edits on top of a freshly generated world; pairs = [[index, id], ...] */
@@ -108,12 +114,14 @@ export class World {
     const heights = new Int16Array(W * D);
     const gen = new RegionGen();
     gen.noStructures = duplo;
+    let flatBuildings = [];
     for (let r = 0; r < REGIONS.length; r++) {
       const reg = REGIONS[r];
       const report = (f, msg) => onProgress?.(((r + Math.min(1, f)) / REGIONS.length) * 0.9, `${reg.name}: ${msg}`);
       gen.data.fill(0);
       if (reg.kind === 'hills') await gen.hills(seed, report);
       else await gen.custom(seed + 1000 * r, reg, report);
+      if (reg.kind === 'flat') flatBuildings = gen.footprints;
       // copy the map into its place in the world
       for (let z = 0; z < R; z++) for (let x = 0; x < R; x++) {
         const src = (z * R + x) * H;
@@ -129,6 +137,8 @@ export class World {
     this.bridge(heights, c, c, c, R + c);         // Green Hills - Archipelago
     this.bridge(heights, c, R + c, R + c, R + c); // Archipelago - Desert
     this.bridge(heights, R + c, c, R + c, R + c); // Flatlands - Desert
+    onProgress?.(0.92, 'Laying the metro line…');
+    buildLine(this, heights, flatBuildings, W, H, R);
     if (duplo) await this.duploify(heights, onProgress);
 
     // --- column tops for the mesher ---
@@ -277,9 +287,9 @@ export class World {
     return { x: cx, z: cz };
   }
 
-  /** a grassy spot near the middle of the Green Hills (the same place older versions used) */
-  findSpawn(ground = GRASS) {
-    const cx = R / 2, cz = R / 2;
+  /** an open spot of the given ground block near the middle of a map */
+  findSpawn(ground = GRASS, reg = REGIONS[0]) {
+    const cx = reg.ox + R / 2, cz = reg.oz + R / 2;
     for (let r = 0; r < R / 2; r += 2) {
       for (let k = 0; k < 24; k++) {
         const a = (k / 24) * Math.PI * 2;
@@ -298,6 +308,7 @@ class RegionGen {
   constructor() {
     this.data = new Uint8Array(R * R * H);
     this.heights = new Int16Array(R * R);
+    this.footprints = [];
   }
 
   /** the original island: kept exactly as it was, so older saves line up with their world */
@@ -436,6 +447,7 @@ class RegionGen {
 
   placeStructures(heights, rnd, ground = GRASS, counts = [26, 10]) {
     const placed = [];
+    this.footprints = []; // [x0, z0, size] of every building
     const tryPlace = (size, minGap) => {
       for (let attempt = 0; attempt < 60; attempt++) {
         const x0 = 24 + Math.floor(rnd() * (R - 48 - size));
@@ -451,6 +463,7 @@ class RegionGen {
         if (hi - lo > 2 || lo <= WATER_LEVEL + 1 || base > H - 20) continue;
         if (this.data[(cz * R + cx) * H + base] !== ground) continue;
         placed.push([cx, cz]);
+        this.footprints.push([x0, z0, size]);
         return { x0, z0, base };
       }
       return null;

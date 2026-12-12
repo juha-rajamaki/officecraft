@@ -6,6 +6,7 @@ import * as THREE from 'three';
 import { Player } from './player.js';
 import { mulberry32 } from './noise.js';
 import { W, D, H } from './world.js';
+import { onLine } from './track.js';
 import { AIR, WATER } from './blocks.js';
 
 //
@@ -154,6 +155,7 @@ export class Enemies {
     const a = this.rnd() * Math.PI * 2, r = 18 + this.rnd() * 26;
     const x = Math.floor(px + Math.cos(a) * r), z = Math.floor(pz + Math.sin(a) * r);
     if (x < 2 || z < 2 || x >= W - 2 || z >= D - 2) return;
+    if (onLine(x, z)) return; // not on the metro line: people wait there
     const top = w.tops[z * W + x];
     if (this.dinos) {
       // dinosaurs live on the surface, day and night

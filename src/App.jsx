@@ -24,7 +24,7 @@ export default function App() {
       <div ref={mount} className="game-root" />
       {screen === 'menu' && (
         <StartScreen
-          onPlay={(seedText, mode) => game.current.start({ seedText, mode })}
+          onPlay={(seedText, mode, region) => game.current.start({ seedText, mode, region })}
           onContinue={(save) => game.current.start({ save })}
         />
       )}

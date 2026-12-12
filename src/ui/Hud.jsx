@@ -7,7 +7,7 @@ import { Inventory } from './Inventory.jsx';
 import { MapView } from './MapView.jsx';
 import { Minimap } from './Minimap.jsx';
 import { Controls } from './Controls.jsx';
-import { Sensitivity, PostFxToggle, Volume, MonstersToggle } from './Sensitivity.jsx';
+import { PostFxToggle, Volume, MonstersToggle } from './Settings.jsx';
 
 function Hotbar() {
   const slots = useStore((s) => s.slots);
@@ -131,19 +131,35 @@ function Debug() {
   );
 }
 
+/** speed and next stop on board; the next train on a platform */
+function MetroPanel() {
+  const m = useStore((s) => s.metro);
+  if (!m) return null;
+  if (!m.riding) return (
+    <div className="metro-panel">
+      <b>{m.name}</b>
+      <span>{m.open ? 'Doors open: walk in' : m.wait <= 12 ? 'Train arriving' : `Next train in ${m.wait} s`}</span>
+    </div>
+  );
+  return (
+    <div className="metro-panel">
+      <strong>{m.kmh}<small> km/h</small></strong>
+      <span>{m.stopped ? 'Station' : 'Next stop'}: <b>{m.name}</b></span>
+    </div>
+  );
+}
+
 function Pause({ game }) {
   return (
     <div className="screen pause" onClick={() => game.current.lock()}>
       <div className="panel">
         <h2>Paused</h2>
         <p className="click">Click to play</p>
-        <Sensitivity />
         <Volume />
         <PostFxToggle />
         <MonstersToggle />
         <div className="save-row" onClick={(e) => e.stopPropagation()} onMouseDown={(e) => e.stopPropagation()}>
           <button className="btn small secondary" onClick={() => { game.current.save(); toast('Game saved'); }}>Save now</button>
-          <button className="btn small secondary" onClick={() => game.current.exportSave()}>Export save</button>
         </div>
         <Controls />
       </div>
@@ -163,6 +179,7 @@ export function Hud({ game }) {
       <DamageFlash />
       <div className="crosshair" />
       <Debug />
+      <MetroPanel />
       <Toast />
       <HeldName />
       <Hearts />

@@ -35,7 +35,7 @@ h1, h2 { margin: 0; font-weight: 400; }
     linear-gradient(#6fb543 0 18px, #8a6142 18px 100%);
   clip-path: polygon(0 40%, 8% 40%, 8% 25%, 20% 25%, 20% 45%, 34% 45%, 34% 15%, 46% 15%, 46% 35%, 60% 35%, 60% 20%, 74% 20%, 74% 42%, 88% 42%, 88% 28%, 100% 28%, 100% 100%, 0 100%);
 }
-.start-panel { position: relative; text-align: center; width: 520px; }
+.start-panel { position: relative; text-align: center; width: 520px; max-height: calc(100vh - 16px); overflow-y: auto; }
 .logo {
   font-size: 44px; letter-spacing: 3px; color: #fff;
   text-shadow: 4px 4px 0 #3f8a2a, 8px 8px 0 rgba(0, 0, 0, 0.35);
@@ -224,3 +224,15 @@ kbd {
 
 .mode-pick { display: flex; gap: 8px; justify-content: center; margin: 4px 0 8px; }
 .mode-pick .btn { flex: 1; }
+.monster-icon { display: block; width: 48px; height: 48px; margin: 0 auto; }
+.map-pick { display: grid; grid-template-columns: 1fr 1fr; }
+
+/* ---------- metro ---------- */
+.metro-panel {
+  position: fixed; top: 8px; left: 50%; transform: translateX(-50%); pointer-events: none;
+  display: flex; flex-direction: column; align-items: center; gap: 4px; min-width: 200px; padding: 8px 16px;
+  background: rgba(18, 57, 140, .85); border: 2px solid rgba(255,255,255,.7); border-radius: 4px; font-size: 13px;
+}
+.metro-panel strong { font-size: 28px; font-weight: 400; color: #ffd36b; }
+.metro-panel small { font-size: 13px; }
+.metro-panel b { font-weight: 400; color: #fff; }

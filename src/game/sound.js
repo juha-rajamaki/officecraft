@@ -38,6 +38,7 @@ export class Sound {
   constructor(volume = 0.7) {
     this.ctx = null;
     this.volume = volume;
+    this.muted = true; // silent until the game is actually being played
     this.listener = { x: 0, y: 0, z: 0, yaw: 0 };
     this.cricketT = 2;
     this.active = 0;   // one-shot voices currently playing
@@ -63,7 +64,7 @@ export class Sound {
     const ctx = (this.ctx = new AC());
 
     this.master = ctx.createGain();
-    this.master.gain.value = this.volume;
+    this.master.gain.value = this.muted ? 0 : this.volume;
     this.master.connect(ctx.destination);
     // everything goes through this low-pass, which closes when underwater
     this.muffle = ctx.createBiquadFilter();
@@ -109,7 +110,14 @@ export class Sound {
   setVolume(v) {
     v = Math.min(1, Math.max(0, +v || 0));
     this.volume = v;
-    if (this.ctx) this.master.gain.setTargetAtTime(v, this.ctx.currentTime, 0.05);
+    if (this.ctx && !this.muted) this.master.gain.setTargetAtTime(v, this.ctx.currentTime, 0.05);
+  }
+
+  /** silence everything while a menu is showing, whatever is still playing */
+  setMuted(on) {
+    if (on === this.muted) return;
+    this.muted = on;
+    if (this.ctx) this.master.gain.setTargetAtTime(on ? 0 : this.volume, this.ctx.currentTime, 0.03);
   }
 
   /** pause all audio (hidden tab) / bring it back */
@@ -317,6 +325,71 @@ export class Sound {
     [784, 988, 1175].forEach((f, i) => this.tone({ type: 'triangle', f0: f, dur: 0.16, gain: 0.09, at: 0.05 + i * 0.06 }));
   }
   invClose() { this.noise({ f: 900, q: 0.9, dur: 0.1, gain: 0.25, sweep: 1800 }); }
+
+  // ---------------- metro ----------------
+  /** the continuous rumble and motor whine: { speed 0..1, dist } of the nearest train, or null for silence */
+  metroRumble(train) {
+    if (!this.ctx || this.ctx.state !== 'running') return;
+    const ctx = this.ctx, t = ctx.currentTime;
+    const loud = train && train.dist < 60 ? 1 / (1 + train.dist * 0.12) : 0;
+    if (!this.metroLoop) {
+      if (!loud) return;
+      const gain = ctx.createGain();
+      gain.gain.value = 0;
+      gain.connect(this.muffle);
+      const src = ctx.createBufferSource();
+      src.buffer = this.noiseBuf;
+      src.loop = true;
+      const low = ctx.createBiquadFilter();
+      low.type = 'lowpass';
+      const roll = ctx.createGain();
+      src.connect(low).connect(roll).connect(gain);
+      // two detuned saws through a low-pass: the traction motor
+      const whine = ctx.createGain(), tone = ctx.createBiquadFilter();
+      tone.type = 'lowpass';
+      tone.frequency.value = 900;
+      const oscs = [1, 1.51].map((k) => {
+        const o = ctx.createOscillator();
+        o.type = 'sawtooth';
+        o.connect(tone);
+        o.start();
+        return [o, k];
+      });
+      tone.connect(whine).connect(gain);
+      src.start();
+      this.metroLoop = { gain, low, roll, whine, oscs };
+    }
+    const m = this.metroLoop, v = train ? train.speed : 0;
+    m.gain.gain.setTargetAtTime(loud, t, 0.1);
+    if (!loud) return;
+    m.low.frequency.setTargetAtTime(90 + v * 420, t, 0.1);
+    m.roll.gain.setTargetAtTime(0.04 + v * 0.5, t, 0.1);
+    m.whine.gain.setTargetAtTime(v > 0.01 ? 0.015 + v * 0.03 : 0.004, t, 0.1);
+    for (const [o, k] of m.oscs) o.frequency.setTargetAtTime((55 + v * 260) * k, t, 0.08);
+  }
+
+  /** wheels over a rail joint: da-dunk */
+  metroClack(speed, pos) {
+    const g = 0.12 + speed * 0.2;
+    for (const at of [0, 0.11]) {
+      this.noise({ f: 320, q: 1.2, dur: 0.07, gain: g, at, pos });
+      this.tone({ type: 'triangle', f0: 120, f1: 70, dur: 0.07, gain: g * 0.7, at, pos });
+    }
+  }
+
+  metroChime(pos) { [784, 659, 784, 659].forEach((f, i) => this.tone({ type: 'triangle', f0: f, dur: 0.2, gain: 0.14, at: i * 0.22, pos })); }
+
+  /** a hiss of air and a slide, with a thump when they shut */
+  metroDoors(closing, pos) {
+    this.noise({ f: 4200, q: 0.6, type: 'highpass', dur: 0.35, gain: 0.16, attack: 0.02, pos });
+    this.noise({ f: 700, q: 0.8, dur: 0.9, gain: 0.16, attack: 0.15, sweep: closing ? 450 : 1000, at: 0.1, pos });
+    if (closing) this.tone({ type: 'triangle', f0: 110, f1: 60, dur: 0.14, gain: 0.3, at: 0.95, pos });
+  }
+
+  metroBrake(pos) {
+    this.tone({ type: 'sine', f0: 2300, f1: 1900, dur: 1.5, gain: 0.035, attack: 0.4, pos });
+    this.noise({ f: 2600, q: 8, dur: 1.5, gain: 0.07, attack: 0.4, sweep: 2000, pos });
+  }
 
   fly(on) {
     this.noise({ f: on ? 400 : 1600, q: 1, dur: 0.45, gain: 0.25, attack: 0.08, sweep: on ? 1800 : 350 });
