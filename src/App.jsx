@@ -25,7 +25,7 @@ export default function App() {
       {screen === 'menu' && (
         <StartScreen
           onPlay={(seedText, mode, region) => game.current.start({ seedText, mode, region })}
-          onContinue={(save) => game.current.start({ save })}
+          onContinue={(save, region) => game.current.start({ save, region })}
         />
       )}
       {screen === 'loading' && <LoadingScreen />}

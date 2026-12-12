@@ -113,6 +113,12 @@ kbd {
 @keyframes fadeout { 0%, 65% { opacity: 1; } 100% { opacity: 0; } }
 
 /* ---------- health ---------- */
+.why {
+  position: fixed; bottom: 128px; font-size: 13px; white-space: nowrap; pointer-events: none;
+  padding: 5px 8px; background: rgba(0,0,0,.55); border-radius: 3px; animation: fadeout 6s forwards;
+}
+.why.hurt { right: calc(50% + 8px); color: #ff8a8a; }
+.why.food { left: calc(50% + 8px); color: #f0b080; }
 .hearts {
   position: fixed; bottom: 74px; left: 50%; transform: translateX(-246px);
   display: flex; gap: 2px; pointer-events: none;
@@ -142,7 +148,7 @@ kbd {
 .underwater { position: fixed; inset: 0; background: rgba(20, 60, 170, 0.28); pointer-events: none; }
 
 .pause { background: rgba(0,0,0,.5); cursor: pointer; }
-.pause .panel { text-align: center; width: 480px; }
+.pause .panel { text-align: center; width: 480px; max-height: calc(100vh - 16px); overflow-y: auto; }
 .pause .click { color: var(--accent); font-size: 20px; margin: 12px 0 0; animation: pulse 1.4s infinite; }
 @keyframes pulse { 50% { opacity: .5; } }
 
@@ -226,6 +232,7 @@ kbd {
 .mode-pick .btn { flex: 1; }
 .monster-icon { display: block; width: 48px; height: 48px; margin: 0 auto; }
 .map-pick { display: grid; grid-template-columns: 1fr 1fr; }
+.map-pick .map-resume { grid-column: 1 / -1; }
 
 /* ---------- metro ---------- */
 .metro-panel {
@@ -236,3 +243,4 @@ kbd {
 .metro-panel strong { font-size: 28px; font-weight: 400; color: #ffd36b; }
 .metro-panel small { font-size: 13px; }
 .metro-panel b { font-weight: 400; color: #fff; }
+.travel { margin-top: 16px; font-size: 12px; color: var(--muted); text-align: left; cursor: default; }

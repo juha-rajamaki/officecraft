@@ -6,6 +6,8 @@ export const AIR = 0, GRASS = 1, DIRT = 2, STONE = 3, COBBLE = 4, SAND = 5, LOG 
 // Duplo bricks (the Duplo world): big chunky plastic bricks in toy colours
 export const DUPLO_RED = 40, DUPLO_BLUE = 41, DUPLO_YELLOW = 42, DUPLO_GREEN = 43, DUPLO_WHITE = 44,
   DUPLO_ORANGE = 45, DUPLO_BROWN = 46, DUPLO_LIME = 47, DUPLO_GREY = 48, DUPLO_TAN = 49;
+// what Frankie's Palace is made of
+export const MARBLE = 50, GOLD_BLOCK = 51, CARPET = 52, POOL_TILE = 53, CUSHION = 54, BALLS = 55, TRAMPOLINE = 56, ARCADE = 57;
 /** [id, name, rgb]; tiles: top = DUPLO_TILE0 + 2k, side = +1 */
 export const DUPLO_COLORS = [
   [DUPLO_RED, 'Red', [214, 38, 38]],
@@ -28,6 +30,7 @@ export const AXE = 106, SHOVEL = 107, IRON_AXE = 108, IRON_SHOVEL = 109;
 export const DIAMOND_PICKAXE = 110, DIAMOND_SWORD = 111, DIAMOND_AXE = 112, DIAMOND_SHOVEL = 113;
 export const GOLD = 114, DIAMOND = 115, APPLE = 116, GOLDEN_APPLE = 117, DOOR = 118;
 export const IRON_ARMOR = 119, GOLD_ARMOR = 120, DIAMOND_ARMOR = 121;
+export const POPCORN = 122, PIZZA = 123, ICE_CREAM = 124, CAKE = 125, JUICE = 126; // on the menu at Frankie's Palace
 export const NT = 64; // tiles in the texture atlas strip
 
 // tex = [top, side, bottom] tile indices in the atlas; hardness = seconds to mine with the right stone-age tool
@@ -68,6 +71,14 @@ DUPLO_COLORS.forEach(([id, name], k) => {
   const t = DUPLO_TILE0 + k * 2;
   def(id, `${name} Duplo`, [t, t + 1, t + 1], { hardness: 0.4, duplo: true }); // any tool pulls a brick off
 });
+def(MARBLE, 'Marble', 51, { hardness: 0.9, tool: 'pick' });
+def(GOLD_BLOCK, 'Gold Block', 52, { hardness: 0.9, tool: 'pick' });
+def(CARPET, 'Red Carpet', 53, { hardness: 0.2 });
+def(POOL_TILE, 'Blue Tiles', 54, { hardness: 0.9, tool: 'pick' });
+def(CUSHION, 'Cushion', 55, { hardness: 0.2, cutout: true, height: 0.5 });
+def(BALLS, 'Ball Pit', 56, { hardness: 0.2, cutout: true, solid: false });       // wade in
+def(TRAMPOLINE, 'Trampoline', [57, 52, 52], { hardness: 0.4, bounce: true });
+def(ARCADE, 'Arcade Machine', [52, 58, 52], { hardness: 0.6 });
 
 // Fast lookup tables
 export const OPAQUE = new Uint8Array(256);
@@ -107,6 +118,11 @@ item(GOLD, 'Gold');
 item(DIAMOND, 'Diamond');
 item(APPLE, 'Apple', { food: 4 });
 item(GOLDEN_APPLE, 'Golden Apple', { food: 8, heal: 8 });
+item(POPCORN, 'Popcorn', { food: 3 });
+item(PIZZA, 'Pizza', { food: 8 });
+item(ICE_CREAM, 'Ice Cream', { food: 4 });
+item(CAKE, 'Cake', { food: 10, heal: 4 });
+item(JUICE, 'Orange Juice', { food: 3 });
 item(DOOR, 'Door', { maxStack: 16 });
 item(IRON_ARMOR, 'Iron Armor', { maxStack: 1, armor: 0.3 });
 item(GOLD_ARMOR, 'Gold Armor', { maxStack: 1, armor: 0.2 });

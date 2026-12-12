@@ -1,6 +1,7 @@
 // 🌱 Mosslings: small hopping moss creatures. They wander the grasslands, watch you
 // when you're near, follow you if you hold Leaves, flee when bonked, and their
 // eyes + sprout glow at night.
+import { overPalace } from './palace.js';
 import * as THREE from 'three';
 import { mulberry32 } from './noise.js';
 import { GRASS, WATER, LEAVES } from './blocks.js';
@@ -81,6 +82,7 @@ export class Mobs {
     const w = this.world;
     const xi = Math.floor(x), zi = Math.floor(z);
     if (xi < 2 || zi < 2 || xi >= W - 2 || zi >= D - 2) return false;
+    if (overPalace(xi, zi)) return false; // the palace's garden is out of their reach
     const y = w.tops[zi * W + xi];
     if (w.get(xi, y, zi) !== this.ground || w.get(xi, y + 1, zi) !== 0 || w.get(xi, y + 2, zi) !== 0) return false;
     const model = this.makeModel();

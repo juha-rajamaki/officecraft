@@ -4,7 +4,7 @@ import { mulberry32 } from './noise.js';
 import {
   BLOCKS, ITEMS, NT, PICKAXE, SWORD, IRON_PICKAXE, IRON_SWORD, COAL, IRON, AXE, SHOVEL, IRON_AXE, IRON_SHOVEL,
   DIAMOND_PICKAXE, DIAMOND_SWORD, DIAMOND_AXE, DIAMOND_SHOVEL, GOLD, DIAMOND, APPLE, GOLDEN_APPLE, DOOR,
-  IRON_ARMOR, GOLD_ARMOR, DIAMOND_ARMOR, DUPLO_COLORS, DUPLO_TILE0,
+  IRON_ARMOR, GOLD_ARMOR, DIAMOND_ARMOR, POPCORN, PIZZA, ICE_CREAM, CAKE, JUICE, DUPLO_COLORS, DUPLO_TILE0,
 } from './blocks.js';
 
 // Sword pixel art (16x16, blade pointing up). Shared by the icon and the 3D hand model.
@@ -131,6 +131,20 @@ function lumpPixels(base, dark, glint, seed) {
   return px;
 }
 
+// palace food, drawn with letters: one letter = one pixel of that colour
+const INK = {
+  r: '#d8262c', R: '#9a1a20', w: '#fffdf5', y: '#f6d860', Y: '#e0a92c', o: '#f08a24', b: '#b5793c', B: '#7d4d22',
+  p: '#f59ac0', P: '#d9679a', g: '#4f9a32', c: '#bfe6f5', C: '#8cc4dc',
+};
+const FOOD = {
+  [POPCORN]: ['', '     wyw  w', '   wywwwywy', '  wwywwywwwy', '  ywwwywwyww', '   rwwrrwwr', '  rrwwrrwwrr', '  rrwwrrwwrr', '  rrwwrrwwrr', '   rwwrrwwr', '   rwwrrwwr', '   rwwrrwwr', '   RwwRRwwR', '   RwwRRwwR'],
+  [PIZZA]: ['', '  BbbbbbbbbbB', '  bBbbbbbbbBb', '   yyrryyyyy', '   yyrryygyy', '    yyyyrry', '    ygyyrry', '     yyyyy', '     yrryy', '      rry', '      yyy', '       y', '       y'],
+  [ICE_CREAM]: ['', '      pppp', '     ppwppp', '    ppwppppP', '    pppppppP', '    wwppppPP', '   wwwwwyyyy', '   wwwwyyyyy', '    bBbbBbb', '    BbbBbbB', '     bBbbB', '     bbBbb', '      Bbb', '      bBb', '       b'],
+  [CAKE]: ['       r', '      rrR', '       w', '  wwwwwwwwwwww', '  wpwwpwwpwwpw', '  pppppppppppp', '  bbbbbbbbbbbb', '  bbbbbbbbbbbb', '  wwwwwwwwwwww', '  bbbbbbbbbbbb', '  bbbbbbbbbbbb', '  BBBBBBBBBBBB', ' CCCCCCCCCCCCCC'],
+  [JUICE]: ['         rr', '        rr', '        r', '   cccccrccC', '   c    r  C', '   cooooroooC', '   coyooroooC', '   coyoooooC', '   coyoooooC', '   coooooooC', '   coooooooC', '    cooooooC', '    cooooooC', '    CCCCCCC'],
+};
+const drawing = (rows) => rows.flatMap((row, y) => [...row].flatMap((k, x) => (INK[k] ? [[x, y, INK[k]]] : [])));
+
 /** 16x16 pixel art for every non-block item (tools, materials, food, armor) */
 export function itemPixels(id) {
   switch (id) {
@@ -150,6 +164,7 @@ export function itemPixels(id) {
     case DIAMOND: return gemPixels();
     case APPLE: return applePixels(false);
     case GOLDEN_APPLE: return applePixels(true);
+    case POPCORN: case PIZZA: case ICE_CREAM: case CAKE: case JUICE: return drawing(FOOD[id]);
     case DOOR: return doorPixels();
     case IRON_ARMOR: return armorPixels('#ffffff', '#c9d3dc', '#7f8b96');
     case GOLD_ARMOR: return armorPixels('#fff3b0', '#f2c230', '#b08410');
@@ -310,6 +325,39 @@ DUPLO_COLORS.forEach(([, , c], k) => {
     if (y < 4 && x > 1 && x < 6) return shade(c, 1.1);        // a soft glossy highlight
     return shade(c, 0.9 - y * 0.008);
   });
+});
+
+// Frankie's Palace
+const jitter = (c, a) => shade(c, 1 + (rnd() - 0.5) * a);
+paint(51, (x, y) => (Math.abs(((x * 2 + y * 3 + Math.round(Math.sin(y * 0.9) * 2)) % 23) - 11) > 10                  // marble
+  ? jitter([176, 178, 186], 0.03) : x === 15 || y === 15 ? [184, 184, 190] : jitter([208, 206, 201], 0.025)));
+paint(52, (x, y) => (x === 0 || y === 0 ? [255, 236, 140] : x === 15 || y === 15 ? [176, 128, 24]                    // gold
+  : (x + y) % 11 === 4 ? [255, 238, 150] : jitter([240, 190, 52], 0.06)));
+paint(53, (x, y) => jitter((x + y) % 4 === 0 ? [140, 16, 34] : [166, 22, 42], 0.1));                                  // red carpet
+paint(54, (x, y) => (x % 8 === 7 || y % 8 === 7 ? [226, 242, 248]                                                     // blue tiles
+  : jitter((x >> 3) + (y >> 3) === 1 ? [66, 168, 214] : [92, 190, 230], 0.06)));
+paint(55, (x, y) => (x === 0 || x === 15 || y === 0 || y === 15 ? [120, 14, 34]                                       // cushion
+  : (x === 5 || x === 10) && (y === 4 || y === 11) ? [236, 190, 70] : jitter([200, 34, 60], 0.06)));
+{ // balls of every colour
+  const C = [[226, 44, 44], [250, 204, 30], [40, 110, 220], [56, 170, 70], [246, 130, 30], [226, 90, 180]];
+  paint(56, (x, y) => {
+    const dx = (x % 5.34) - 2.2, dy = (y % 5.34) - 2.2, c = C[(Math.floor(x / 5.34) * 2 + Math.floor(y / 5.34) * 5) % 6];
+    const r = Math.hypot(dx, dy);
+    return r > 2.7 ? shade(c, 0.5) : dx < -0.4 && dy < -0.4 && r < 1.9 ? shade(c, 1.5) : c;
+  });
+}
+paint(57, (x, y) => {                                                   // trampoline
+  if (x === 0 || y === 0 || x === 15 || y === 15) return [40, 120, 230];
+  return (x + y) % 4 === 0 || (x - y + 16) % 4 === 0 ? [58, 60, 70] : [26, 27, 34];
+});
+paint(58, (x, y) => {                                                   // arcade machine: a little space game
+  if (x < 2 || x > 13) return [250, 200, 40];
+  if (y < 2) return [230, 50, 120];
+  if (y > 11) return x === 5 && y === 13 ? [240, 40, 40] : x === 8 && y === 13 ? [60, 220, 90] : x === 11 && y === 13 ? [70, 140, 255] : [44, 40, 60];
+  if ((y === 4 || y === 5) && x % 3 === 0) return [90, 255, 120];
+  if (y === 10 && x > 5 && x < 10) return [120, 220, 255];
+  if (x === 7 && y > 6 && y < 9) return [255, 255, 160];
+  return [10, 12, 34];
 });
 
 actx.putImageData(img, 0, 0);

@@ -38,6 +38,8 @@ export const store = createStore({
   armor: null,           // worn armor stack ({ id, count: 1 }) or null
   chest: null,           // the open chest: { key: voxel index, slots: [27] } or null
   hurtId: 0,             // increments on every hit (drives the red flash)
+  hurtWhy: null,         // { text, id } why the last hearts were lost
+  foodWhy: null,         // { text, id } why the last food was used up
   dead: false,
   postfx: loadFlag('officecraft.postfx', true), // bloom + colour grading
   volume: loadVolume(),  // 0 – 1, master sound volume

@@ -7,6 +7,7 @@ import { Player } from './player.js';
 import { mulberry32 } from './noise.js';
 import { W, D, H } from './world.js';
 import { onLine } from './track.js';
+import { overPalace } from './palace.js';
 import { AIR, WATER } from './blocks.js';
 
 //
@@ -155,7 +156,7 @@ export class Enemies {
     const a = this.rnd() * Math.PI * 2, r = 18 + this.rnd() * 26;
     const x = Math.floor(px + Math.cos(a) * r), z = Math.floor(pz + Math.sin(a) * r);
     if (x < 2 || z < 2 || x >= W - 2 || z >= D - 2) return;
-    if (onLine(x, z)) return; // not on the metro line: people wait there
+    if (onLine(x, z) || overPalace(x, z)) return; // not on the metro line, where people wait, nor at the palace
     const top = w.tops[z * W + x];
     if (this.dinos) {
       // dinosaurs live on the surface, day and night
@@ -281,7 +282,7 @@ export class Enemies {
           e.cooldown = ATTACK_COOLDOWN;
           e.lunge = 0.25;
           this.sfx?.enemyAttack({ x: b.pos.x, y: b.pos.y + 1.5, z: b.pos.z });
-          onHit(k.dmg, b.pos);
+          onHit(k.dmg, b.pos, e);
         }
       } else {
         e.wanderT -= dt;

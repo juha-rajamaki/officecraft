@@ -4,9 +4,9 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { PW, PH } from './player.js';
-import { STATIONS, LENGTH, CYCLE, DECK, FLOOR, pointAt, trainAt, arrivesIn, platformSpot } from './track.js';
+import { STATIONS, LINES, DECK, FLOOR, platformSpot, beaconSpot } from './track.js';
 
-const TRAINS = 8, CARS = 3;
+const CARS = 3;
 const SPACING = 15;                // carriage centres, along the line
 const HL = 7, HW = 2.45;           // half length and half width of a carriage
 const END = SPACING / 2;           // where one carriage's gangway meets the next
@@ -29,63 +29,100 @@ const SEATS = [[-6, -0.8, -WALL, -1.65], [0.8, 6, -WALL, -1.65], [-2, 2, 1.65, W
 // ---------------- geometry ----------------
 const SHADE = [0.8, 0.8, 1, 0.5, 0.65, 0.65]; // BoxGeometry order: +x -x +y -y +z -z
 
-/** one geometry out of many coloured boxes: [x0, x1, y0, y1, z0, z1, colour, yaw?] */
+/** one geometry out of many coloured boxes: [x0, x1, y0, y1, z0, z1, colour, yaw?, pitch?] */
 function boxes(list) {
   const c = new THREE.Color();
-  return mergeGeometries(list.map(([x0, x1, y0, y1, z0, z1, hex, yaw = 0]) => {
+  return mergeGeometries(list.map(([x0, x1, y0, y1, z0, z1, hex, yaw = 0, pitch = 0]) => {
     const g = new THREE.BoxGeometry(x1 - x0, y1 - y0, z1 - z0);
     const col = [];
     c.setHex(hex);
     for (let i = 0; i < 24; i++) { const k = SHADE[i >> 2]; col.push(c.r * k, c.g * k, c.b * k); }
     g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+    if (pitch) g.rotateZ(pitch);
     if (yaw) g.rotateY(yaw);
     g.translate((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2);
     return g;
   }));
 }
 
-const ORANGE = 0xf26a1b, CREAM = 0xe9e4d8, DARK = 0x23262b, GREY = 0x8d949c, SEAT = 0x2f62b5, POLE = 0xf4c430, FLOOR_COL = 0x565c64;
+const DARK = 0x23262b, POLE = 0xf4c430;
+// What the trains look like. wall = inner walls, strip = a line along them, trim = thresholds
+const ORANGE = {
+  paint: 0xf26a1b, roof: 0xd9560f, wall: 0xff8a3a, strip: 0xffb27a, floor: 0xb5490c, ceil: 0xff9d57, seat: 0xe0560a, under: 0x8f3906,
+  pole: 0xffc59a, trim: 0xffc59a, door: 0xff8a3a, lamp: 0xfff0dc,
+};
+// the express is a rolling lounge: dark wood, gold, velvet, a red carpet and a starry ceiling
+const BLACK = {
+  paint: 0x17181c, roof: 0x2b2d33, wall: 0x9a6238, strip: 0xe8b93c, floor: 0x6b4630, ceil: 0x1c2768, seat: 0xb81c46, under: 0xb98a24,
+  pole: 0xe8b93c, trim: 0xe8b93c, door: 0x6e4226, lamp: 0xffd9a0, lounge: true,
+};
+// delay = where in its round trip a train starts; the two orange ones are always half a loop apart
+const FLEET = [
+  { name: 'Orange', look: ORANGE, line: LINES[0], delay: 0 },
+  { name: 'Orange', look: ORANGE, line: LINES[0], delay: 0.5 },
+  { name: 'Black', look: BLACK, line: LINES[1], delay: 0.5 },
+];
 
-/** front / back: this end is a closed cab, otherwise a gangway leads to the next carriage */
-function carGeometry(front, back) {
+/** look = its colours; front / back: this end is a closed cab, otherwise a gangway leads to the next carriage */
+function carGeometry(look, front, back) {
+  const { paint } = look;
   const shell = [], inner = [], glass = [], light = [], red = [];
-  shell.push([-HL, HL, -0.35, -0.05, -HW, HW, DARK], [-HL, HL, CEIL + 0.05, ROOF, -HW, HW, GREY]);
-  inner.push([-HL, HL, -0.05, 0, -HW, HW, FLOOR_COL], [-HL, HL, CEIL, CEIL + 0.05, -HW, HW, CREAM]);
+  shell.push([-HL, HL, -0.35, -0.05, -HW, HW, DARK], [-HL, HL, CEIL + 0.05, ROOF, -HW, HW, look.roof]);
+  inner.push([-HL, HL, -0.05, 0, -HW, HW, look.floor], [-HL, HL, CEIL, CEIL + 0.05, -HW, HW, look.ceil]);
   for (const b of [-BOGIE, BOGIE]) shell.push([b - 1.4, b + 1.4, -0.75, -0.35, -1.3, 1.3, 0x15171a]);
 
   // side walls: a panel, a band of windows between posts, and a strip above
   const wall = (side, u0, u1) => {
     const out = (a, b) => (side > 0 ? [a, b] : [-b, -a]);
     const band = (list, y0, y1, a, b, hex, x0 = u0, x1 = u1) => list.push([x0, x1, y0, y1, ...out(a, b), hex]);
-    band(shell, 0, 1, 2.32, HW, ORANGE); band(inner, 0, 1, WALL, 2.32, CREAM);
-    band(shell, 2.1, CEIL, 2.32, HW, ORANGE); band(inner, 2.1, CEIL, WALL, 2.32, CREAM);
+    band(shell, 0, 1, 2.32, HW, paint); band(inner, 0, 1, WALL, 2.32, look.wall); band(inner, 0.9, 1, WALL - 0.03, WALL, look.strip);
+    band(shell, 2.1, CEIL, 2.32, HW, paint); band(inner, 2.1, CEIL, WALL, 2.32, look.wall); band(inner, 2.1, 2.16, WALL - 0.03, WALL, look.strip);
     band(glass, 1, 2.1, 2.33, 2.37, 0xa9d4e8);
     const n = Math.max(1, Math.round((u1 - u0) / 2.5));
     for (let i = 0; i <= n; i++) {
       const u = u0 + ((u1 - u0 - 0.2) * i) / n;
-      band(shell, 1, 2.1, 2.32, HW, ORANGE, u, u + 0.2); band(inner, 1, 2.1, WALL, 2.32, CREAM, u, u + 0.2);
+      band(shell, 1, 2.1, 2.32, HW, paint, u, u + 0.2); band(inner, 1, 2.1, WALL, 2.32, look.wall, u, u + 0.2);
     }
   };
   wall(-1, -HL, HL);
   wall(1, -HL, DOORS[0] - DOOR_HW); wall(1, DOORS[0] + DOOR_HW, DOORS[1] - DOOR_HW); wall(1, DOORS[1] + DOOR_HW, HL);
   for (const u of DOORS) {
-    shell.push([u - DOOR_HW, u + DOOR_HW, DOOR_H, CEIL, 2.32, HW, ORANGE]);
-    inner.push([u - DOOR_HW, u + DOOR_HW, DOOR_H, CEIL, WALL, 2.32, CREAM], [u - DOOR_HW, u + DOOR_HW, 0, 0.01, 2.05, HW, POLE]);
-    for (const s of [-1, 1]) inner.push([u + s * 1.15 - 0.03, u + s * 1.15 + 0.03, 0, CEIL, 1.4, 1.46, POLE]);
+    shell.push([u - DOOR_HW, u + DOOR_HW, DOOR_H, CEIL, 2.32, HW, paint]);
+    inner.push([u - DOOR_HW, u + DOOR_HW, DOOR_H, CEIL, WALL, 2.32, look.wall], [u - DOOR_HW, u + DOOR_HW, 0, 0.01, 2.05, HW, look.trim]);
+    for (const s of [-1, 1]) inner.push([u + s * 1.15 - 0.03, u + s * 1.15 + 0.03, 0, CEIL, 1.4, 1.46, look.pole]);
   }
 
   for (const [u0, u1, v0, v1] of SEATS) {
-    inner.push([u0, u1, 0.3, SEAT_H, v0, v1, SEAT], [u0, u1, 0, 0.3, v0 + 0.1, v1 - 0.1, DARK]);
+    inner.push([u0, u1, 0.3, SEAT_H, v0, v1, look.seat], [u0, u1, 0, 0.3, v0 + 0.1, v1 - 0.1, look.under]);
     const back0 = v0 < 0 ? v0 : v1 - 0.1;
-    inner.push([u0, u1, SEAT_H, 1, back0, back0 + 0.1, SEAT]);
+    inner.push([u0, u1, SEAT_H, 1, back0, back0 + 0.1, look.seat]);
+    if (look.lounge) { // gold piping, and an armrest between every two seats
+      inner.push([u0, u1, 1, 1.04, back0, back0 + 0.1, look.trim]);
+      for (let u = u0; u <= u1 + 0.01; u += (u1 - u0) / 4) inner.push([u - 0.04, u + 0.04, SEAT_H, 0.72, v0, v1, look.trim]);
+    }
   }
-  light.push([-HL + 0.6, HL - 0.6, CEIL - 0.04, CEIL, -0.9, -0.65, 0xffffff], [-HL + 0.6, HL - 0.6, CEIL - 0.04, CEIL, 0.65, 0.9, 0xffffff]);
+  if (look.lounge) {
+    // a red carpet with gold edges, golden chandeliers, wall lights, and stars on the ceiling
+    inner.push([-HL + 0.2, HL - 0.2, 0, 0.012, -0.7, 0.7, 0x8e1230]);
+    for (const v of [-0.78, 0.7]) inner.push([-HL + 0.2, HL - 0.2, 0, 0.014, v, v + 0.08, look.trim]);
+    for (const u of [-4.6, 0, 4.6]) {
+      inner.push([u - 0.03, u + 0.03, CEIL - 0.18, CEIL, -0.03, 0.03, look.trim], [u - 0.4, u + 0.4, CEIL - 0.22, CEIL - 0.18, -0.4, 0.4, look.trim]);
+      for (const a of [-0.3, 0.3]) for (const b of [-0.3, 0.3]) light.push([u + a - 0.06, u + a + 0.06, CEIL - 0.32, CEIL - 0.22, b - 0.06, b + 0.06, look.lamp]);
+    }
+    for (let k = 0; k < 70; k++) {
+      const u = ((k * 0.618034) % 1) * 13.4 - 6.7, v = ((k * 0.754878) % 1) * 4.2 - 2.1, r = k % 5 ? 0.012 : 0.024;
+      light.push([u - r, u + r, CEIL - 0.008, CEIL, v - r, v + r, k % 3 ? 0xffffff : 0xffe2a0]);
+    }
+    for (const u of [-6.4, -0.4, 5.6]) light.push([u, u + 0.12, 2.2, 2.36, -WALL, -WALL + 0.08, look.lamp]);
+  } else {
+    for (const v of [-0.9, 0.65]) light.push([-HL + 0.6, HL - 0.6, CEIL - 0.04, CEIL, v, v + 0.25, look.lamp]);
+  }
 
   // the ends
   for (const [s, cab] of [[1, front], [-1, back]]) {
     const u = (a, b) => (s > 0 ? [a, b] : [-b, -a]);
     const O = u(HL - 0.08, HL), I = u(HL - 0.15, HL - 0.08);
-    const slab = (y0, y1, v0, v1) => { shell.push([...O, y0, y1, v0, v1, ORANGE]); inner.push([...I, y0, y1, v0, v1, CREAM]); };
+    const slab = (y0, y1, v0, v1) => { shell.push([...O, y0, y1, v0, v1, paint]); inner.push([...I, y0, y1, v0, v1, look.wall]); };
     if (cab) {
       slab(0, 1, -HW, HW); slab(2.2, CEIL, -HW, HW);
       for (const v of [-HW, -0.1, HW - 0.2]) slab(1, 2.2, v, v + 0.2);
@@ -102,25 +139,25 @@ function carGeometry(front, back) {
 }
 
 /** one sliding door leaf, with a window, centred on its own origin */
-function doorGeometry() {
+function doorGeometry(colour) {
   const h = DOOR_HW / 2;
   return {
     solid: boxes([
-      [-h, h, 0, 1, 2.36, 2.43, CREAM], [-h, h, 1.9, DOOR_H, 2.36, 2.43, CREAM],
-      [-h, -h + 0.14, 1, 1.9, 2.36, 2.43, CREAM], [h - 0.14, h, 1, 1.9, 2.36, 2.43, CREAM],
+      [-h, h, 0, 1, 2.36, 2.43, colour], [-h, h, 1.9, DOOR_H, 2.36, 2.43, colour],
+      [-h, -h + 0.14, 1, 1.9, 2.36, 2.43, colour], [h - 0.14, h, 1, 1.9, 2.36, 2.43, colour],
     ]),
     glass: boxes([[-h + 0.14, h - 0.14, 1, 1.9, 2.38, 2.41, 0xa9d4e8]]),
   };
 }
 
-/** a canvas sign: white text on blue */
-function signTexture(text, w, h, font) {
+/** a canvas sign: white text on blue, or in other colours */
+export function signTexture(text, w, h, font, back = '#12398c', ink = '#ffffff') {
   const c = document.createElement('canvas');
   c.width = w; c.height = h;
   const g = c.getContext('2d');
-  g.fillStyle = '#12398c'; g.fillRect(0, 0, w, h);
-  g.strokeStyle = '#ffffff'; g.lineWidth = h * 0.05; g.strokeRect(h * 0.07, h * 0.07, w - h * 0.14, h - h * 0.14);
-  g.fillStyle = '#ffffff'; g.font = `bold ${font}px sans-serif`; g.textAlign = 'center'; g.textBaseline = 'middle';
+  g.fillStyle = back; g.fillRect(0, 0, w, h);
+  g.strokeStyle = ink; g.lineWidth = h * 0.05; g.strokeRect(h * 0.07, h * 0.07, w - h * 0.14, h - h * 0.14);
+  g.fillStyle = ink; g.font = `bold ${font}px sans-serif`; g.textAlign = 'center'; g.textBaseline = 'middle';
   g.fillText(text, w / 2, h * 0.54, w * 0.9);
   const t = new THREE.CanvasTexture(c);
   t.colorSpace = THREE.SRGBColorSpace;
@@ -147,14 +184,14 @@ export class Metro {
     this.scenery = [];         // rails and signs: { mesh, x, z }, drawn only near the player
     this.signMats = [];
 
-    const doors = doorGeometry();
-    const kinds = { lead: carGeometry(true, false), mid: carGeometry(false, false), tail: carGeometry(false, true) };
-    this.trains = Array.from({ length: TRAINS }, (_, k) => ({
-      offset: (CYCLE * k) / TRAINS,
+    this.trains = FLEET.map(({ name, look, line, delay }) => ({
+      name, line, colour: `#${look.paint.toString(16).padStart(6, '0')}`,
+      offset: line.cycle * delay,
       state: {}, wasDoors: 0, wasChime: false, clack: 0, squeal: 0,
       cars: Array.from({ length: CARS }, (_, i) => {
-        const g = i === 0 ? kinds.lead : i === CARS - 1 ? kinds.tail : kinds.mid;
+        const g = carGeometry(look, i === 0, i === CARS - 1), doors = doorGeometry(look.door);
         const root = new THREE.Group();
+        root.rotation.order = 'YZX'; // turn, then tilt on slopes
         root.add(new THREE.Mesh(g.shell, this.shellMat), new THREE.Mesh(g.inner, this.innerMat), new THREE.Mesh(g.light, this.lightMat));
         if (g.red) root.add(new THREE.Mesh(g.red, this.lightMat));
         const glass = new THREE.Mesh(g.glass, this.glassMat);
@@ -170,7 +207,7 @@ export class Metro {
         }));
         root.visible = false;
         scene.add(root);
-        return { root, leaves, x: 0, z: 0, yaw: 0 };
+        return { root, leaves, x: 0, y: FLOOR, z: 0, yaw: 0, pitch: 0 };
       }),
     }));
     this.buildScenery();
@@ -181,17 +218,19 @@ export class Metro {
   buildScenery() {
     const a = {}, b = {};
     const STEP = 2, PART = 64;
-    for (let from = 0; from < LENGTH; from += PART) {
-      pointAt(from + PART / 2, a);
+    for (const line of LINES) for (let from = 0; from < line.length; from += PART) {
+      line.pointAt(from + PART / 2, a);
       const cx = a.x, cz = a.z, list = [];
-      for (let s = from; s < Math.min(LENGTH, from + PART); s += STEP) {
-        pointAt(s, a); pointAt(Math.min(LENGTH, s + STEP), b);
+      for (let s = from; s < Math.min(line.length, from + PART); s += STEP) {
+        line.pointAt(s, a); line.pointAt(Math.min(line.length, s + STEP), b);
         const dx = b.x - a.x, dz = b.z - a.z, len = Math.hypot(dx, dz), yaw = Math.atan2(-dz, dx);
+        const my = (a.rise + b.rise) / 2, pitch = Math.atan2(b.rise - a.rise, len);
         const mx = (a.x + b.x) / 2 - cx, mz = (a.z + b.z) / 2 - cz, rx = -dz / len, rz = dx / len;
         const bar = (off, l, w, y0, y1, hex) => {
           const x = mx + rx * off, z = mz + rz * off;
-          list.push([x - l / 2, x + l / 2, y0, y1, z - w / 2, z + w / 2, hex, yaw]);
+          list.push([x - l / 2, x + l / 2, my + y0, my + y1, z - w / 2, z + w / 2, hex, yaw, pitch]);
         };
+        if (pitch) bar(0, len + 0.1, 3.4, -1.1, 0, 0x55585e);              // a ramp over the deck's steps
         bar(0, 0.4, 3, 0, 0.1, 0x5b4632);                                  // sleeper
         for (const side of [-1, 1]) bar(side * 0.95, len + 0.06, 0.14, 0.1, 0.25, 0xb9c0c7); // rail
       }
@@ -200,36 +239,52 @@ export class Metro {
       this.addScenery(mesh);
     }
 
+    // one picture shared by every platform display: only the nearest station's can be seen
+    const screen = document.createElement('canvas');
+    screen.width = 512; screen.height = 184;
+    this.display = new THREE.CanvasTexture(screen);
+    this.display.colorSpace = THREE.SRGBColorSpace;
+    this.display.anisotropy = 4;
+    const displayMat = new THREE.MeshBasicMaterial({ map: this.display }), panel = new THREE.PlaneGeometry(3.6, 1.29);
+
     const beacon = this.signMat(signTexture('M', 128, 128, 96));
-    const cube = new THREE.BoxGeometry(2, 2, 2), board = new THREE.PlaneGeometry(7, 0.9);
+    const cube = new THREE.BoxGeometry(2, 2, 2), board = new THREE.PlaneGeometry(6.5, 0.9);
     for (const st of STATIONS) {
       const yaw = Math.atan2(-st.fz, st.fx);
       const at = (i, v) => [st.x + st.fx * i + st.rx * v, st.z + st.fz * i + st.rz * v];
-      // a blue M above the canopy, to find the station from afar
+      // a blue M, to find the station from afar
       const m = new THREE.Mesh(cube, beacon);
-      let [x, z] = at(0, 5);
-      m.position.set(x, DECK + 8.2, z);
+      const spot = beaconSpot(st);
+      m.position.set(spot.x, spot.y, spot.z);
       m.rotation.y = yaw;
       this.addScenery(m);
-      // name boards under the canopy, facing the train
-      const name = this.signMat(signTexture(st.name, 512, 66, 46));
-      for (const i of [-12, 0, 12]) {
+      // name boards under the canopy, one side facing each track
+      const name = this.signMat(signTexture(st.name, 512, 71, 48));
+      for (const i of [-12, 4, 20]) for (const side of [-1, 1]) {
         const s = new THREE.Mesh(board, name);
-        [x, z] = at(i, 6.4);
-        s.position.set(x, DECK + 5.3, z);
-        s.rotation.y = yaw + Math.PI; // a plane faces +z, which is v: turn it to face the track
+        const [x, z] = at(i, 5 + side * 0.05);
+        s.position.set(x, st.y + (st.palace ? 4.9 : 3.3), z);
+        s.rotation.y = yaw + (side < 0 ? Math.PI : 0); // a plane faces +z, which is v
         this.addScenery(s);
       }
-      // the yellow line along the platform edge
-      const line = new THREE.Mesh(boxes([[-24.5, 24.5, 0, 0.02, 2.75, 2.95, POLE]]), this.shellMat);
-      line.position.set(st.x, FLOOR, st.z);
+      // displays with the next trains, on the pillars, where no name board hides them
+      for (const [i, side] of [[-16, -1], [-8, 1], [0, -1], [8, 1], [16, -1]]) {
+        const s = new THREE.Mesh(panel, displayMat);
+        const [x, z] = at(i + side * 0.53, 5);
+        s.position.set(x, st.y + (st.palace ? 4.9 : 3.3), z);
+        s.rotation.y = yaw + (side * Math.PI) / 2; // facing along the platform
+        this.addScenery(s);
+      }
+      // the yellow lines along the platform's edges
+      const line = new THREE.Mesh(boxes([[-24.5, 24.5, 0, 0.02, 2.75, 2.95, POLE], [-24.5, 24.5, 0, 0.02, 7.05, 7.25, POLE]]), this.shellMat);
+      line.position.set(st.x, st.y, st.z);
       line.rotation.y = yaw;
       this.addScenery(line);
     }
   }
 
   signMat(map) {
-    const m = new THREE.MeshBasicMaterial({ map, side: THREE.DoubleSide });
+    const m = new THREE.MeshBasicMaterial({ map });
     this.signMats.push(m);
     return m;
   }
@@ -248,20 +303,30 @@ export class Metro {
     this.place();
   }
 
+  /** can someone at u (with this much room needed on both sides) walk through an open door? */
+  wayOut(t, u, room) {
+    return t.state.doors >= PASSABLE && DOORS.some((d) => Math.abs(u - d) + room <= DOOR_HW);
+  }
+
   /** move every carriage to where the timetable has it */
   place() {
     for (const t of this.trains) {
-      trainAt(this.time + t.offset, t.state);
+      t.line.trainAt(this.time + t.offset, t.state);
       t.cars.forEach((c, i) => {
         const s = t.state.s + (1 - i) * SPACING; // the middle carriage stops at the middle of the platform
-        const f = pointAt(s + BOGIE, this.p), b = pointAt(s - BOGIE, this.q);
+        const f = t.line.pointAt(s + BOGIE, this.p), b = t.line.pointAt(s - BOGIE, this.q);
         c.x = (f.x + b.x) / 2; c.z = (f.z + b.z) / 2;
+        c.y = FLOOR + (f.rise + b.rise) / 2;
         c.yaw = Math.atan2(-(f.z - b.z), f.x - b.x);
-        c.root.position.set(c.x, FLOOR, c.z);
-        c.root.rotation.y = c.yaw;
+        c.pitch = Math.atan2(f.rise - b.rise, Math.hypot(f.x - b.x, f.z - b.z));
+        c.root.position.set(c.x, c.y, c.z);
+        c.root.rotation.set(0, c.yaw, c.pitch);
       });
     }
   }
+
+  /** how high a carriage's floor is at u, on a slope too */
+  floorAt(c, u) { return c.y + u * Math.tan(c.pitch); }
 
   toLocal(c, x, z) {
     const cos = Math.cos(c.yaw), sin = Math.sin(c.yaw), dx = x - c.x, dz = z - c.z;
@@ -282,8 +347,8 @@ export class Metro {
     const p = player.pos;
 
     for (const t of this.trains) {
-      const st = t.state, mid = t.cars[1], pos = { x: mid.x, y: FLOOR + 1, z: mid.z };
-      t.dist = Math.hypot(mid.x - p.x, mid.z - p.z);
+      const st = t.state, mid = t.cars[1], pos = { x: mid.x, y: mid.y + 1, z: mid.z };
+      t.dist = Math.hypot(mid.x - p.x, mid.y - p.y, mid.z - p.z);
       const near = t.dist < VISIBLE;
       for (const c of t.cars) {
         c.root.visible = near;
@@ -295,12 +360,13 @@ export class Metro {
         if (st.chime && !t.wasChime) this.sfx?.metroChime(at);
         if (st.doors !== t.wasDoors && (t.wasDoors === 0 || t.wasDoors === 1)) this.sfx?.metroDoors(t.wasDoors === 1, at);
         t.clack += st.speed * dt;
-        if (t.clack > 12) { t.clack = 0; this.sfx?.metroClack(st.speed / 20, at); }
+        if (t.clack > 12) { t.clack = 0; this.sfx?.metroClack(Math.min(1, st.speed / 20), at); }
         t.squeal -= dt;
         if (st.braking && st.speed < 6 && st.speed > 2 && t.squeal <= 0) { t.squeal = 4; this.sfx?.metroBrake(at); }
       }
       t.wasChime = st.chime; t.wasDoors = st.doors;
     }
+    this.updateDisplays(p);
     for (const s of this.scenery) s.mesh.visible = Math.abs(s.x - p.x) < VISIBLE && Math.abs(s.z - p.z) < VISIBLE;
 
     if (Math.abs(light - this.lightLevel) > 0.005) {
@@ -311,7 +377,7 @@ export class Metro {
     }
   }
 
-  /** the loudest train for the rumble: { speed 0..1, dist }; dist 0 = on board */
+  /** the loudest train for the rumble: { speed 0..2 (1 = the orange train's top speed), dist }; dist 0 = on board */
   rumble() {
     if (this.ride) return { speed: this.ride.train.state.speed / 20, dist: 0 };
     let best = null;
@@ -326,8 +392,7 @@ export class Metro {
     if (v - PW < -WALL) return true;
     if (v + PW > WALL && v - PW < HW) {
       // the platform side: only open doors let you through
-      const inDoor = DOORS.some((d) => Math.abs(u - d) + PW <= DOOR_HW);
-      if (!inDoor || train.state.doors < PASSABLE) return true;
+      if (!this.wayOut(train, u, PW)) return true;
     }
     const end = Math.abs(u) + PW - (HL - 0.15);
     if (end > 0) {
@@ -339,7 +404,7 @@ export class Metro {
   }
 
   board(train, car, u, v, player) {
-    this.ride = { train, car, u, v, y: Math.max(0, player.pos.y - FLOOR), yaw: train.cars[car].yaw };
+    this.ride = { train, car, u, v, y: Math.max(0, player.pos.y - this.floorAt(train.cars[car], u)), yaw: train.cars[car].yaw };
     // pull the player clear of the door posts
     const d = DOORS.reduce((a, b) => (Math.abs(b - u) < Math.abs(a - u) ? b : a));
     this.ride.u = Math.max(d - DOOR_HW + PW, Math.min(d + DOOR_HW - PW, u));
@@ -372,7 +437,7 @@ export class Metro {
     player.onGround = false;
     for (let i = 0; i < steps; i++) {
       // doors that shut on someone in the doorway nudge them inside
-      if (r.train.state.doors < PASSABLE && r.v + PW > WALL) r.v = WALL - PW;
+      if (r.v + PW > WALL && !this.wayOut(r.train, r.u, PW - 0.01)) r.v = WALL - PW;
       const u = r.u + r.vu * sdt;
       if (this.blocked(r, u, r.y, r.v)) r.vu = 0; else r.u = u;
       const w = r.v + r.vv * sdt;
@@ -388,10 +453,8 @@ export class Metro {
     }
 
     const now = r.train.cars[r.car];
-    player.yaw += wrapAngle(now.yaw - r.yaw);
-    r.yaw = now.yaw;
     this.toWorld(now, r.u, r.v, player.pos);
-    player.pos.y = FLOOR + r.y;
+    player.pos.y = this.floorAt(now, r.u) + r.y;
     // walking velocity in world directions (the train's own speed isn't the player's)
     const cos = Math.cos(now.yaw), sin = Math.sin(now.yaw);
     v.x = r.vu * cos + r.vv * sin;
@@ -404,6 +467,7 @@ export class Metro {
   change(r, dir) {
     r.car += dir;
     r.u += dir * SPACING;
+    r.yaw = r.train.cars[r.car].yaw; // in a curve the next carriage points elsewhere: don't swing the view with it
   }
 
   /** after normal player physics: get on through open doors, and don't walk through trains.
@@ -413,15 +477,15 @@ export class Metro {
     for (const t of this.trains) {
       if (t.dist > 40) continue;
       for (let i = 0; i < CARS; i++) {
-        const c = t.cars[i], { u, v } = this.toLocal(c, p.x, p.z), y = p.y - FLOOR;
+        const c = t.cars[i], { u, v } = this.toLocal(c, p.x, p.z), floor = this.floorAt(c, u), y = p.y - floor;
         if (Math.abs(u) > END + PW || Math.abs(v) > HW + PW || y > ROOF || y + PH < -0.75) continue;
-        const doorway = v > 0 && y > -0.1 && y < 0.6 && DOORS.some((d) => Math.abs(u - d) < DOOR_HW - 0.1);
-        if (doorway && t.state.doors >= PASSABLE) {
+        const doorway = v > 0 && y > -0.1 && y < 0.6 && this.wayOut(t, u, 0.1);
+        if (doorway) {
           if (v < HW - 0.05) { this.board(t, i, u, v, player); return 'board'; }
           return null; // standing in the open doorway
         }
         if (y > ROOF - 0.6) { // on the roof: it slides away underneath
-          p.y = FLOOR + ROOF;
+          p.y = floor + ROOF;
           player.vel.y = Math.max(0, player.vel.y);
           player.onGround = true;
           player.lastFall = 0;
@@ -433,7 +497,7 @@ export class Metro {
         this.toWorld(c, u, side * out, p);
         if (player.collides(this.world)) {
           this.toWorld(c, u, -side * out, p);
-          if (player.collides(this.world)) { this.toWorld(c, u, out, p); p.y = FLOOR; player.airMaxY = p.y; }
+          if (player.collides(this.world)) { this.toWorld(c, u, out, p); p.y = floor; player.airMaxY = p.y; }
         }
         // brushing the side from the platform is harmless; standing on the track isn't
         if (t.state.speed > HIT_SPEED && this.hitT <= 0 && Math.abs(v) < HW - 0.2) { this.hitT = 1; return 'hit'; }
@@ -446,7 +510,7 @@ export class Metro {
   // ---------------- information ----------------
   nearestStation(pos) {
     let best = null, bd = Infinity;
-    for (const st of STATIONS) { const d = Math.hypot(st.x - pos.x, st.z - pos.z); if (d < bd) { bd = d; best = st; } }
+    for (const st of STATIONS) { const d = Math.hypot(st.x - pos.x, (st.y - pos.y) * 2, st.z - pos.z); if (d < bd) { bd = d; best = st; } }
     return { station: best, index: STATIONS.indexOf(best), dist: bd };
   }
 
@@ -456,16 +520,52 @@ export class Metro {
   /** for the HUD: riding, waiting on a platform, or null */
   info(pos) {
     if (this.ride) {
-      const s = this.ride.train.state;
-      const at = s.stopped ? s.station : (s.station + 1) % STATIONS.length;
-      return { riding: true, stopped: s.stopped, name: STATIONS[at].name, kmh: Math.round(s.speed * 3.6) };
+      const t = this.ride.train, s = t.state;
+      return {
+        riding: true, train: t.name, stopped: s.stopped, name: STATIONS[s.stopped ? s.station : s.next].name, kmh: Math.round(s.speed * 3.6),
+      };
     }
-    if (Math.abs(pos.y - FLOOR) > 3) return null;
     const { station, index, dist } = this.nearestStation(pos);
-    if (dist > 27) return null;
-    const here = this.trains.find((t) => t.state.stopped && t.state.station === index);
-    const open = !!here && here.state.doors >= PASSABLE;
-    const wait = Math.ceil(Math.min(...this.trains.map((t) => arrivesIn(this.time + t.offset, index))));
-    return { riding: false, name: station.name, open, wait };
+    if (dist > 27 || Math.abs(pos.y - station.y) > 3) return null;
+    return { riding: false, name: station.name, trains: this.departures(index) };
+  }
+
+  /** what the trains of each line are doing as seen from station k: [{ name, colour, text }] */
+  departures(k) {
+    const rows = new Map(); // one row per line: the train that is there, or else the next one
+    for (const t of this.trains) {
+      const here = t.state.stopped && t.state.station === k, wait = t.line.arrivesIn(this.time + t.offset, k);
+      const row = rows.get(t.line);
+      if (!row || here || (!row.here && wait !== null && wait < row.wait)) rows.set(t.line, { t, here, wait });
+    }
+    return [...rows.values()].map(({ t, here, wait }) => {
+      const text = here ? (t.state.doors >= PASSABLE ? 'doors open' : 'at the platform')
+        : wait === null ? 'does not stop here' : wait <= 10 ? `arriving, ${Math.ceil(wait)} s` : `${Math.ceil(wait)} s`;
+      return { name: t.name, colour: t.colour, text };
+    });
+  }
+
+  /** redraw the platform displays for the station the player is near, whenever their text changes */
+  updateDisplays(pos) {
+    const { index, dist } = this.nearestStation(pos);
+    if (dist > VISIBLE) return;
+    const rows = this.departures(index), key = rows.map((r) => r.text).join('|');
+    if (key === this.displayKey) return;
+    this.displayKey = key;
+    const c = this.display.image, g = c.getContext('2d');
+    g.fillStyle = '#0b0d12'; g.fillRect(0, 0, c.width, c.height);
+    g.strokeStyle = '#8d949c'; g.lineWidth = 6; g.strokeRect(3, 3, c.width - 6, c.height - 6);
+    g.textBaseline = 'middle';
+    g.fillStyle = '#ffffff'; g.font = 'bold 34px sans-serif'; g.textAlign = 'center';
+    g.fillText('NEXT TRAINS', c.width / 2, 34);
+    rows.forEach((r, i) => {
+      const y = 88 + i * 56;
+      g.fillStyle = r.colour; g.fillRect(24, y - 18, 36, 36);
+      g.strokeStyle = '#ffffff'; g.lineWidth = 2; g.strokeRect(24, y - 18, 36, 36);
+      g.fillStyle = '#ffb52e'; g.font = 'bold 38px sans-serif';
+      g.textAlign = 'left'; g.fillText(r.name, 76, y);
+      g.textAlign = 'right'; g.fillText(r.text, c.width - 24, y, 245);
+    });
+    this.display.needsUpdate = true;
   }
 }

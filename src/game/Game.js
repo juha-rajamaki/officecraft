@@ -19,7 +19,9 @@ import { Enemies, KINDS } from './enemies.js';
 import { Sound } from './sound.js';
 import { writeSave } from './save.js';
 import { Metro } from './metro.js';
-import { STATIONS, LENGTH, pointAt } from './track.js';
+import { PalaceScene } from './palaceScene.js';
+import { Vista, viewAt, VIEW_FAR } from './vista.js';
+import { STATIONS, LINES, platformSpot } from './track.js';
 import { createTerrainMaterials, createSky, GradeShader } from './shaders.js';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
@@ -91,6 +93,8 @@ export class Game {
     this.enemies = new Enemies(this.scene, this.world);
     this.enemyTarget = null;
     this.metro = new Metro(this.scene, this.world);
+    this.palace = new PalaceScene(this.scene);
+    this.vista = new Vista(this.scene, this.u, (RD - 1.5) * CS);
     this.metroInfoT = 0;
     this.sound = new Sound(store.get().volume);
     this.mobs.sfx = this.sound;
@@ -112,6 +116,7 @@ export class Game {
     this.hunger = MAX_FOOD;
     this.hungerT = 0;
     this.starveT = 0;
+    this.usedRunning = this.usedHealing = 0; // what has been using up food since the last drop
     this.attackCooldown = 0;
     this.dead = false;
     this.light = 1;
@@ -250,8 +255,6 @@ export class Game {
     this.onKeyDown = (e) => {
       if (store.get().screen !== 'game') return;
       this.sound.unlock();
-      // Ctrl is "fly down": keep Ctrl+S, Ctrl+D... from opening browser dialogs while playing
-      if (this.locked && e.ctrlKey) e.preventDefault();
       if (e.code === 'KeyM' && !store.get().inventoryOpen) { this.toggleMap(); return; }
       if (store.get().mapOpen) {
         if (e.code === 'Escape') this.closeMap(false);
@@ -270,10 +273,6 @@ export class Game {
       if (/^Digit[1-9]$/.test(e.code)) this.select(Number(e.code.slice(5)) - 1);
     };
     this.onKeyUp = (e) => this.keys.delete(e.code);
-    // Ctrl+W (fly down + forward) closes the tab and can't be blocked, so have the browser ask first
-    this.onBeforeUnload = (e) => {
-      if (this.locked && (this.keys.has('ControlLeft') || this.keys.has('ControlRight'))) e.preventDefault();
-    };
     this.onMouseMove = (e) => {
       if (!this.locked) return;
       const sens = 0.0022; // radians per pixel
@@ -311,7 +310,6 @@ export class Game {
     };
 
     window.addEventListener('resize', this.onResize);
-    window.addEventListener('beforeunload', this.onBeforeUnload);
     document.addEventListener('keydown', this.onKeyDown);
     document.addEventListener('keyup', this.onKeyUp);
     document.addEventListener('mousemove', this.onMouseMove);
@@ -327,7 +325,6 @@ export class Game {
     if (this.started && !this.dead) this.save(); // keep progress when a dev hot reload replaces the game
     cancelAnimationFrame(this.raf);
     window.removeEventListener('resize', this.onResize);
-    window.removeEventListener('beforeunload', this.onBeforeUnload);
     document.removeEventListener('keydown', this.onKeyDown);
     document.removeEventListener('keyup', this.onKeyUp);
     document.removeEventListener('mousemove', this.onMouseMove);
@@ -344,9 +341,9 @@ export class Game {
   }
 
   // ---------------- public API ----------------
-  /** start a new world ({ seedText, mode, region }; region = the kind of map to start on) or continue a validated save ({ save });
+  /** start a new world ({ seedText, mode, region }; region = the kind of map to start on) or continue a validated save ({ save, region });
    *  mode 'duplo' = the Duplo world (Duplo bricks, two towers, dinosaurs) */
-  async start({ seedText, save, mode = 'original', region = 'hills' } = {}) {
+  async start({ seedText, save, mode = 'original', region = null } = {}) {
     this.sound.unlock(); // called from the Play click, so audio is allowed
     const seed = save ? save.seed : seedText ? hashString(seedText) : (Math.random() * 2 ** 31) | 0;
     this.seed = seed;
@@ -368,8 +365,8 @@ export class Game {
     }
 
     const startMap = REGIONS.find((r) => r.kind === region) ?? REGIONS[0];
-    const ground = startMap.kind === 'desert' ? (duplo ? DUPLO_YELLOW : SAND) : duplo ? DUPLO_GREEN : GRASS;
-    const s = save ? save.pos : this.world.findSpawn(ground, startMap);
+    // a save continues where it left off, unless a map was picked in the menu
+    const s = save && !region ? save.pos : this.world.findSpawn(this.openGround(startMap), startMap);
     this.spawnPoint = save ? { ...save.spawn } : { ...s };
     Object.assign(this.player.pos, s);
     this.player.vel.x = this.player.vel.y = this.player.vel.z = 0;
@@ -378,7 +375,7 @@ export class Game {
     this.hunger = save ? save.hunger : MAX_FOOD;
     this.hungerT = this.starveT = 0;
     this.dead = false;
-    store.set({ health: this.health, hunger: this.hunger, dead: false });
+    store.set({ health: this.health, hunger: this.hunger, dead: false, hurtWhy: null, foodWhy: null });
     this.player.yaw = save ? save.yaw : Math.random() * Math.PI * 2;
     this.player.pitch = save ? save.pitch : 0;
     if (save) this.time = save.time;
@@ -389,6 +386,8 @@ export class Game {
     }
     this.saveTimer = 0;
     this.metro.reset();
+    this.palace.arrive(this.player.pos);
+    this.vista.build(this.world);
     store.set({ metro: null });
     this.updateCamera();
 
@@ -475,7 +474,7 @@ export class Game {
     if (on) p.vel.y = 0;
     store.set({ flying: on });
     this.sound.fly(on);
-    toast(on ? 'Flying ON  (Shift up · Ctrl or C down · land to stop)' : 'Flying OFF');
+    toast(on ? 'Flying ON  (Space up · Shift down · land to stop)' : 'Flying OFF');
   }
 
   // three quick Space taps toggle flying
@@ -565,14 +564,16 @@ export class Game {
     g.stroke();
     // the metro line and its stations
     g.setLineDash([]);
-    g.strokeStyle = '#ff7a2a';
-    g.lineWidth = 3;
-    g.beginPath();
-    for (let s = 0, p = {}; s <= LENGTH; s += 4) { pointAt(s, p); g.lineTo(p.x / scale, p.z / scale); }
-    g.closePath();
-    g.stroke();
+    LINES.forEach((line, k) => {
+      g.strokeStyle = k ? '#15161a' : '#ff7a2a';
+      g.lineWidth = 3;
+      g.beginPath();
+      for (let s = 0, p = {}; s <= line.length; s += 4) { line.pointAt(s, p); g.lineTo(p.x / scale, p.z / scale); }
+      g.closePath();
+      g.stroke();
+    });
     g.fillStyle = '#ffffff';
-    for (const st of STATIONS) g.fillRect(st.x / scale - 3, st.z / scale - 3, 6, 6);
+    for (const st of STATIONS) { const p = platformSpot(st); g.fillRect(p.x / scale - 3, p.z / scale - 3, 6, 6); }
     return { size: W, player: { ...this.player.pos }, yaw: this.player.yaw, spawn: { ...this.spawnPoint } };
   }
 
@@ -768,18 +769,20 @@ export class Game {
           strafe: (k.has('KeyD') ? 1 : 0) - (k.has('KeyA') ? 1 : 0),
           jump: k.has('Space'),
           sprint: k.has('ShiftLeft') || k.has('ShiftRight'),
-          down: k.has('ControlLeft') || k.has('ControlRight') || k.has('KeyC'),
         }
-      : { forward: 0, strafe: 0, jump: false, sprint: false, down: false };
+      : { forward: 0, strafe: 0, jump: false, sprint: false };
     this.metro.update(dt, this.player, this.light);
     let inWater = false;
     if (this.metro.ride) this.metro.move(dt, input, this.player);
     else {
       inWater = this.player.update(dt, input, this.world);
       const met = this.metro.touch(this.player);
-      if (met === 'hit') { toast('Mind the train!'); this.hurt(4, null); }
+      if (met === 'hit') { toast('Mind the train!'); this.hurt(4, null, 'hit by a train'); }
       if (met === 'board' && this.player.flying) this.setFlying(false);
     }
+    if (this.palace.guard(this.player, !!this.metro.ride, dt)) toast(this.palace.guest ? 'Take the train down!' : "Only the black train goes up to Frankie's Palace!");
+    if (this.palace.arrived) { this.palace.arrived = false; this.world.stockPantry(); } // fresh food for every visitor
+    this.palace.update(dt, this.player.pos, this.light);
     if (this.player.flying && this.player.onGround) this.setFlying(false); // touched down
     this.updateCamera();
     this.sound.setListener(this.player.pos, EYE, this.player.yaw);
@@ -799,22 +802,32 @@ export class Game {
     }
 
     // fall damage: 1 HP per block beyond 3
-    if (this.player.lastFall > 3.5) this.hurt(Math.floor(this.player.lastFall - 3), null);
+    if (this.player.lastFall > 3.5) this.hurt(Math.floor(this.player.lastFall - 3), null, `fell ${Math.round(this.player.lastFall)} blocks`);
 
     // hunger: drains over time, faster while sprinting
     const moving = Math.hypot(this.player.vel.x, this.player.vel.z) > 1;
-    this.hungerT += dt * (input.sprint && moving && !this.player.flying ? 3 : 1);
-    if (this.hungerT >= HUNGER_EVERY) { this.hungerT = 0; this.setHunger(this.hunger - 1); }
+    const running = input.sprint && moving && !this.player.flying;
+    this.hungerT += dt * (running ? 3 : 1);
+    if (running) this.usedRunning += dt * 2; // the extra food that running takes
+    if (this.hungerT >= HUNGER_EVERY) {
+      this.hungerT = 0;
+      this.setHunger(this.hunger - 1);
+      const why = Math.max(this.usedRunning, this.usedHealing) < HUNGER_EVERY / 4 ? 'time for a snack soon'
+        : this.usedRunning > this.usedHealing ? 'running makes you hungry' : 'healing uses up food';
+      this.usedRunning = this.usedHealing = 0;
+      store.set({ foodWhy: { id: (store.get().foodWhy?.id ?? 0) + 1, text: `-1 food: ${why}` } });
+      if (this.hunger === 4) toast('You are getting hungry. Eat something!');
+    }
     if (this.hunger <= 0) {
       this.starveT += dt;
-      if (this.starveT >= 4) { this.starveT = 0; if (this.health > 1) this.hurt(1, null, true); }
+      if (this.starveT >= 4) { this.starveT = 0; if (this.health > 1) { toast('You are starving! Eat something'); this.hurt(1, null, 'starving, eat something', true); } }
     } else this.starveT = 0;
 
     // natural regeneration after 6 s without damage, while not too hungry (healing makes you hungrier)
     this.sinceHurt += dt;
     if (this.sinceHurt > 6 && this.health < MAX_HP && this.hunger >= REGEN_MIN_FOOD) {
       this.regenTimer += dt;
-      if (this.regenTimer >= 2.5) { this.regenTimer = 0; this.setHealth(this.health + 1); this.hungerT += 6; }
+      if (this.regenTimer >= 2.5) { this.regenTimer = 0; this.setHealth(this.health + 1); this.hungerT += 6; this.usedHealing += 6; }
     }
     this.attackCooldown = Math.max(0, this.attackCooldown - dt);
 
@@ -865,7 +878,10 @@ export class Game {
     }
     this.mouse.leftPressed = false;
     this.mobs.update(dt, this.player, heldId, this.light, 1 - this.dayAmt);
-    if (store.get().monsters) this.enemies.update(dt, this.player, this.dayAmt, (dmg, from) => { if (!this.metro.ride) this.hurt(dmg, from); }); // safe on board
+    if (store.get().monsters) this.enemies.update(dt, this.player, this.dayAmt, (dmg, from, enemy) => {
+      if (this.metro.ride) return; // safe on board
+      this.hurt(dmg, from, `attacked by a ${this.enemies.nameOf(enemy)}`);
+    });
     else if (this.enemies.list.length) { this.enemies.clear(); this.enemyTarget = null; } // peaceful: no Glooms or dinosaurs
 
     // hold T to fast-forward time (handy for reaching the night)
@@ -897,14 +913,16 @@ export class Game {
   }
 
   /** pierce = ignores armor (starving) */
-  hurt(dmg, from, pierce = false) {
+  /** why = the reason, shown above the hearts; pierce = armor doesn't help */
+  hurt(dmg, from, why, pierce = false) {
     if (this.dead || dmg <= 0) return;
     const armor = store.get().armor;
     if (armor && !pierce) dmg = Math.max(1, Math.round(dmg * (1 - ITEMS[armor.id].armor)));
     this.setHealth(this.health - dmg);
     this.sinceHurt = 0;
     this.regenTimer = 0;
-    store.set({ hurtId: (store.get().hurtId || 0) + 1 });
+    const id = (store.get().hurtId || 0) + 1;
+    store.set({ hurtId: id, hurtWhy: { id, text: `-${dmg === 1 ? 'half a heart' : dmg === 2 ? '1 heart' : `${dmg / 2} hearts`}: ${why}` } });
     this.sound.hurt();
     if (from) {
       const p = this.player.pos;
@@ -931,6 +949,7 @@ export class Game {
     const s = this.spawnPoint;
     this.metro.leave();
     Object.assign(this.player.pos, s);
+    this.palace.arrive(s);
     this.player.vel.x = this.player.vel.y = this.player.vel.z = 0;
     this.player.airMaxY = s.y;
     this.player.flying = false;
@@ -940,11 +959,35 @@ export class Game {
     this.setHealth(MAX_HP);
     this.setHunger(MAX_FOOD);
     this.hungerT = this.starveT = 0;
-    store.set({ dead: false, flying: false });
+    store.set({ dead: false, flying: false, hurtWhy: null, foodWhy: null });
     this.sound.respawn();
     this.updateCamera();
     this.save();
     this.lock();
+  }
+
+  /** travel to another map (from the pause menu) and play on there */
+  travel(kind) {
+    const reg = REGIONS.find((r) => r.kind === kind);
+    if (!reg || !this.started || this.dead) return;
+    const p = this.player, s = this.world.findSpawn(this.openGround(reg), reg);
+    this.metro.leave();
+    Object.assign(p.pos, s);
+    this.palace.arrive(s);
+    p.vel.x = p.vel.y = p.vel.z = 0;
+    p.airMaxY = s.y;
+    if (p.flying) this.setFlying(false);
+    this.enemies.clear();
+    this.mobs.populate(s.x, s.z);
+    this.updateCamera();
+    this.save();
+    this.lock();
+  }
+
+  /** the block that makes up open ground on a map */
+  openGround(reg) {
+    const duplo = this.mode === 'duplo';
+    return reg.kind === 'desert' ? (duplo ? DUPLO_YELLOW : SAND) : duplo ? DUPLO_GREEN : GRASS;
   }
 
   updateHand(dt) {
@@ -1229,13 +1272,15 @@ export class Game {
       u.uFogSun.value.copy(this.fog.color);
     } else {
       this.fog.color.copy(this.skyColor);
-      this.fog.near = RD * CS * 0.5; this.fog.far = RD * CS * 0.95;
+      const view = viewAt(this.camera.position.y); // high up you can see across the whole world
+      this.fog.near = RD * CS * (0.5 + view); this.fog.far = RD * CS * 0.95 * (1 - view) + VIEW_FAR * view;
       u.uFogSun.value.copy(this.skyColor).lerp(GLOW, (0.2 + sunset * 0.6) * day);
     }
     u.uFogColor.value.copy(this.fog.color);
     u.uFogNear.value = this.fog.near;
     u.uFogFar.value = this.fog.far;
     this.sky.mesh.visible = !underwater;
+    this.vista.mesh.visible = !underwater && viewAt(this.camera.position.y) > 0;
     this.renderer.setClearColor(this.fog.color);
     if (underwater !== this.underwater) {
       this.underwater = underwater;

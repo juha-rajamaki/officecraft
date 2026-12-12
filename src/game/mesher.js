@@ -1,6 +1,6 @@
 // Builds chunk geometry: only faces touching non-opaque neighbours, with baked
 // face shading + per-vertex ambient occlusion. Three buckets: opaque, cutout, water.
-import { AIR, WATER, GLASS, LEAVES, BLOCKS, OPAQUE, CUTOUT, NT } from './blocks.js';
+import { AIR, WATER, GLASS, LEAVES, BALLS, BLOCKS, OPAQUE, CUTOUT, NT } from './blocks.js';
 import { W, H, CS } from './world.js';
 
 export const LIGHT_RADIUS = 8; // blocks a lamp reaches (Game.js rebuilds this far on change)
@@ -61,7 +61,7 @@ function lampLight(lights, px, py, pz) {
 
 function visible(b, n) {
   if (b === WATER) return !OPAQUE[n] && n !== WATER;
-  if (b === GLASS) return !OPAQUE[n] && n !== GLASS;
+  if (b === GLASS || b === BALLS) return !OPAQUE[n] && n !== b;
   return !OPAQUE[n];
 }
 

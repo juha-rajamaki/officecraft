@@ -327,7 +327,7 @@ export class Sound {
   invClose() { this.noise({ f: 900, q: 0.9, dur: 0.1, gain: 0.25, sweep: 1800 }); }
 
   // ---------------- metro ----------------
-  /** the continuous rumble and motor whine: { speed 0..1, dist } of the nearest train, or null for silence */
+  /** the continuous rumble and motor whine: { speed 0..2, dist } of the nearest train, or null for silence */
   metroRumble(train) {
     if (!this.ctx || this.ctx.state !== 'running') return;
     const ctx = this.ctx, t = ctx.currentTime;
@@ -363,7 +363,7 @@ export class Sound {
     m.gain.gain.setTargetAtTime(loud, t, 0.1);
     if (!loud) return;
     m.low.frequency.setTargetAtTime(90 + v * 420, t, 0.1);
-    m.roll.gain.setTargetAtTime(0.04 + v * 0.5, t, 0.1);
+    m.roll.gain.setTargetAtTime(0.04 + Math.min(1.2, v) * 0.5, t, 0.1);
     m.whine.gain.setTargetAtTime(v > 0.01 ? 0.015 + v * 0.03 : 0.004, t, 0.1);
     for (const [o, k] of m.oscs) o.frequency.setTargetAtTime((55 + v * 260) * k, t, 0.08);
   }

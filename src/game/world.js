@@ -4,10 +4,12 @@ import {
   AIR, GRASS, DIRT, STONE, SAND, LOG, LEAVES, WATER, SNOW, BEDROCK,
   COAL_ORE, IRON_ORE, GOLD_ORE, DIAMOND_ORE, GRAVEL, SOLID, COBBLE, PLANKS, GLASS, BRICK, BLOCKS,
   DUPLO_RED, DUPLO_BLUE, DUPLO_YELLOW, DUPLO_GREEN, DUPLO_WHITE, DUPLO_ORANGE, DUPLO_BROWN, DUPLO_LIME,
-  DUPLO_GREY, DUPLO_TAN,
+  DUPLO_GREY, DUPLO_TAN, MARBLE, GOLD_BLOCK, CARPET, POOL_TILE, CHEST,
 } from './blocks.js';
 import { makeNoise2D, makeNoise3D, fbm2, mulberry32 } from './noise.js';
+import { CHEST_SIZE } from './inventory.js';
 import { buildLine } from './track.js';
+import { buildPalace } from './palace.js';
 
 export const R = 512;                       // size of one map
 export const W = R * 2, D = R * 2, H = 96, CS = 16, WATER_LEVEL = 32;
@@ -32,6 +34,7 @@ export class World {
     this.lights = new Set(); // voxel indices of light-emitting blocks (lamps)
     this.lightChunks = new Map(); // chunk key (cz * W/CS + cx) -> Set of lamp indices in that chunk
     this.chests = new Map(); // voxel index -> array of CHEST_SIZE slots
+    this.pantry = [];        // the palace's food chests: [voxel index, [[item id, count], ...]]
   }
 
   get(x, y, z) {
@@ -74,6 +77,20 @@ export class World {
     for (const [i, b] of pairs) {
       const { x, y, z } = World.coords(i);
       this.set(x, y, z, b);
+    }
+  }
+
+  /** fill up the palace's food chests; whatever else is kept in them stays */
+  stockPantry() {
+    for (const [i, items] of this.pantry) {
+      if (this.data[i] !== CHEST) continue;
+      const slots = this.chests.get(i)?.slice() ?? Array(CHEST_SIZE).fill(null);
+      for (const [id, count] of items) {
+        const k = slots.findIndex((s) => s?.id === id);
+        if (k >= 0) slots[k] = { ...slots[k], count: Math.max(slots[k].count, count) };
+        else if (slots.includes(null)) slots[slots.indexOf(null)] = { id, count };
+      }
+      this.chests.set(i, slots);
     }
   }
 
@@ -139,7 +156,11 @@ export class World {
     this.bridge(heights, R + c, c, R + c, R + c); // Flatlands - Desert
     onProgress?.(0.92, 'Laying the metro line…');
     buildLine(this, heights, flatBuildings, W, H, R);
-    if (duplo) await this.duploify(heights, onProgress);
+    const panes = buildPalace(this, W, H);
+    if (duplo) {
+      await this.duploify(heights, onProgress);
+      for (const i of panes) this.data[i] = GLASS; // the palace is all about the view
+    }
 
     // --- column tops for the mesher ---
     for (let i = 0; i < W * D; i++) {
@@ -205,6 +226,7 @@ export class World {
     map[GRASS] = DUPLO_GREEN; map[DIRT] = DUPLO_TAN; map[STONE] = DUPLO_GREY; map[COBBLE] = DUPLO_GREY;
     map[GRAVEL] = DUPLO_GREY; map[SAND] = DUPLO_YELLOW; map[SNOW] = DUPLO_WHITE; map[LOG] = DUPLO_BROWN;
     map[LEAVES] = DUPLO_LIME; map[PLANKS] = DUPLO_ORANGE; map[BRICK] = DUPLO_RED; map[GLASS] = DUPLO_WHITE;
+    map[MARBLE] = DUPLO_WHITE; map[GOLD_BLOCK] = DUPLO_YELLOW; map[CARPET] = DUPLO_RED; map[POOL_TILE] = DUPLO_BLUE;
     const d = this.data, rows = 64, step = rows * W * H;
     for (let i = 0; i < d.length; i += step) {
       const end = Math.min(d.length, i + step);

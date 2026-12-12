@@ -1,5 +1,5 @@
 // First-person player: AABB physics against the voxel grid, axis-by-axis.
-import { WATER, HEIGHT, CLIMB } from './blocks.js';
+import { WATER, HEIGHT, CLIMB, BLOCKS, BALLS } from './blocks.js';
 
 export const PW = 0.3;   // half width
 export const PH = 1.8;   // height
@@ -16,6 +16,7 @@ export class Player {
     this.flying = false;
     this.airMaxY = 0;   // highest point since leaving the ground (for fall damage)
     this.lastFall = 0;  // fall distance of the most recent landing
+    this.bounceY = null; // height of the trampoline that threw the player into the air
   }
 
   collides(world) {
@@ -104,8 +105,8 @@ export class Player {
       // climb with W or Space, hold Shift to stay put, otherwise slide down slowly
       v.y = input.jump || input.forward > 0 ? 3.4 : input.sprint ? 0 : Math.max(v.y - 30 * dt, -2.5);
     } else if (this.flying) {
-      // Shift (or Space) = up, Ctrl = down
-      const vy = ((input.sprint || input.jump ? 1 : 0) - (input.down ? 1 : 0)) * 8;
+      // Space = up, Shift = down
+      const vy = ((input.jump ? 1 : 0) - (input.sprint ? 1 : 0)) * 8;
       v.y += (vy - v.y) * k;
     } else if (inWater) {
       v.y -= 12 * dt;
@@ -122,7 +123,7 @@ export class Player {
     const maxV = Math.max(Math.abs(v.x), Math.abs(v.y), Math.abs(v.z));
     const steps = Math.max(1, Math.ceil((maxV * dt) / 0.35));
     const sdt = dt / steps;
-    const wasOnGround = this.onGround;
+    const wasOnGround = this.onGround, fall = -v.y;
     this.canStep = wasOnGround && !this.flying;
     this.onGround = false;
     this.hitWall = false;
@@ -134,11 +135,22 @@ export class Player {
 
     // fall tracking: water and flying cancel falls
     this.lastFall = 0;
-    if (inWater || this.flying || ladder) this.airMaxY = p.y;
+    if (inWater || this.flying || ladder) { this.airMaxY = p.y; this.bounceY = null; }
     else if (this.onGround) {
-      if (!wasOnGround) this.lastFall = this.airMaxY - p.y;
+      if (!wasOnGround) {
+        // what a trampoline threw up may come down beside it: only a fall below the trampoline counts
+        this.lastFall = this.bounceY === null ? this.airMaxY - p.y : Math.max(0, this.bounceY - p.y);
+        if (world.get(Math.floor(p.x), Math.floor(p.y + 0.1), Math.floor(p.z)) === BALLS) this.lastFall = 0; // a ball pit is soft
+      }
+      this.bounceY = null;
       this.airMaxY = p.y;
     } else this.airMaxY = Math.max(this.airMaxY, p.y);
+
+    // trampolines throw you back up: higher while jumping, not at all with Shift held
+    if (this.onGround && !this.flying && !input.sprint && BLOCKS[world.get(Math.floor(p.x), Math.floor(p.y - 0.1), Math.floor(p.z))]?.bounce) {
+      this.lastFall = 0;
+      if (fall > 3 || input.jump) { v.y = input.jump ? Math.min(16, Math.max(12, fall + 1.5)) : fall * 0.8; this.onGround = false; this.bounceY = p.y; }
+    }
     return inWater;
   }
 }

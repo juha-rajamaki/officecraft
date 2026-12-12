@@ -4,7 +4,7 @@ const ROWS = [
   ['Space', 'Jump / swim'],
   ['Shift', 'Sprint'],
   ['Space ×3', 'Start flying (land to stop)'],
-  ['Shift / Ctrl', 'Flying: up / down (C: down too)'],
+  ['Space / Shift', 'Flying: up / down'],
   ['Left click', 'Mine (pickaxe, axe, shovel) / attack (sword)'],
   ['Right click', 'Place block · open chest/door · sleep in bed · eat · wear armor'],
   ['W / Space', 'Climb a ladder (Shift: hold on)'],

@@ -7,9 +7,11 @@ A block-building survival game in the browser: dig, build and survive the night.
 ## Features
 
 - Four connected maps: Green Hills, Flatlands, Archipelago and Desert, joined by bridges across the sea
-- Choose which of the four maps a new game starts on
+- Choose which of the four maps to start on, and travel between them from the pause menu
 - Press **M** for a map of all four, showing where you are and your respawn point
-- A metro around the edges of the Flatlands: 16 stations, trains with opening doors, and room to walk about on board while it moves
+- A big mountain on the east side of the Flatlands
+- A metro around the edges of the Flatlands, through a tunnel in the mountain. Two orange trains run clockwise and stop at all four stations. The black express is twice as fast, runs the other way, and stops inside the mountain and at Frankie's Palace. You can walk about on board while they move, and displays on the platforms show when the next trains come
+- Frankie's Palace, floating in the sky above the Flatlands: a cinema with a film, three playrooms (ball pit and trampolines, arcade, maze), a pool with palm trees and terraces with a view over the whole world. The chests at the buffet, the cinema and the juice bar are full of food. The black train is the only way in
 - Caves, ores, villages and ruined towers
 - Day/night cycle, Mosslings by day and the Gloom at night
 - Sound effects and ambience, all synthesised in the browser

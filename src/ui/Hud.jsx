@@ -1,13 +1,15 @@
 import { useEffect, useState } from 'react';
 import { useStore, toast } from '../store.js';
 import { itemName } from '../game/blocks.js';
+import { REGIONS } from '../game/world.js';
 import { itemIcon } from '../game/textures.js';
 import { Slot } from './Slot.jsx';
 import { Inventory } from './Inventory.jsx';
 import { MapView } from './MapView.jsx';
 import { Minimap } from './Minimap.jsx';
 import { Controls } from './Controls.jsx';
-import { PostFxToggle, Volume, MonstersToggle } from './Settings.jsx';
+import { PostFxToggle, Volume } from './Settings.jsx';
+import { MonsterPick } from './MonsterPick.jsx';
 
 function Hotbar() {
   const slots = useStore((s) => s.slots);
@@ -80,6 +82,18 @@ function Drumstick({ fill }) {
   );
 }
 
+/** a line above the bars: why hearts or food were just lost */
+function Why() {
+  const hurt = useStore((s) => s.hurtWhy);
+  const food = useStore((s) => s.foodWhy);
+  return (
+    <>
+      {hurt && <div key={`h${hurt.id}`} className="why hurt">{hurt.text}</div>}
+      {food && <div key={`f${food.id}`} className="why food">{food.text}</div>}
+    </>
+  );
+}
+
 function Hunger() {
   const food = useStore((s) => s.hunger);
   const armor = useStore((s) => s.armor);
@@ -100,11 +114,13 @@ function DamageFlash() {
 }
 
 function Death({ game }) {
+  const why = useStore((s) => s.hurtWhy);
   const duplo = useStore((s) => s.mode === 'duplo');
   return (
     <div className="screen death">
       <div className="death-box">
         <h1>You died!</h1>
+        {why && <p>{why.text}</p>}
         <p>{duplo ? 'Watch out for the dinosaurs' : 'Watch out for the Gloom at night'}, and keep your belly full…</p>
         <button className="btn" onClick={() => game.current.respawn()}>Respawn</button>
       </div>
@@ -138,7 +154,9 @@ function MetroPanel() {
   if (!m.riding) return (
     <div className="metro-panel">
       <b>{m.name}</b>
-      <span>{m.open ? 'Doors open: walk in' : m.wait <= 12 ? 'Train arriving' : `Next train in ${m.wait} s`}</span>
+      {m.trains.map((t) => (
+        <span key={t.name}>{t.name}: {t.text}</span>
+      ))}
     </div>
   );
   return (
@@ -150,14 +168,24 @@ function MetroPanel() {
 }
 
 function Pause({ game }) {
+  const duplo = useStore((s) => s.mode === 'duplo');
   return (
     <div className="screen pause" onClick={() => game.current.lock()}>
       <div className="panel">
         <h2>Paused</h2>
         <p className="click">Click to play</p>
+        <div className="travel" onClick={(e) => e.stopPropagation()} onMouseDown={(e) => e.stopPropagation()}>
+          <span>{duplo ? 'Dinosaurs' : 'Monsters'}</span>
+          <MonsterPick dino={duplo} />
+          <span>Teleport to</span>
+          <div className="mode-pick map-pick">
+            {REGIONS.map((r) => (
+              <button key={r.kind} className="btn small secondary" onClick={() => game.current.travel(r.kind)}>{r.name}</button>
+            ))}
+          </div>
+        </div>
         <Volume />
         <PostFxToggle />
-        <MonstersToggle />
         <div className="save-row" onClick={(e) => e.stopPropagation()} onMouseDown={(e) => e.stopPropagation()}>
           <button className="btn small secondary" onClick={() => { game.current.save(); toast('Game saved'); }}>Save now</button>
         </div>
@@ -182,6 +210,7 @@ export function Hud({ game }) {
       <MetroPanel />
       <Toast />
       <HeldName />
+      <Why />
       <Hearts />
       <Hunger />
       <Hotbar />
