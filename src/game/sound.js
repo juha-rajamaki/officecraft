@@ -379,6 +379,26 @@ export class Sound {
 
   metroChime(pos) { [784, 659, 784, 659].forEach((f, i) => this.tone({ type: 'triangle', f0: f, dur: 0.2, gain: 0.14, at: i * 0.22, pos })); }
 
+  /** rushing down the water slide */
+  slide() { this.noise({ f: 900, q: 0.5, dur: 0.5, gain: 0.14, attack: 0.15 }); }
+
+  /** a dart or an arrow hits something */
+  thud(pos) { this.hit(LOG, { gain: 0.7, dur: 0.5, pitch: 1.6 }); }
+
+  /** a lullaby for the night in bed */
+  lullaby() { [659, 523, 587, 392, 392, 587, 659, 523].forEach((f, i) => this.tone({ type: 'sine', f0: f, dur: 0.7, gain: 0.07, attack: 0.05, at: 1.1 + i * 0.5 })); }
+
+  /** the black train's horn: two long blasts of a chord */
+  horn() {
+    for (const [at, dur] of [[0, 0.45], [0.4, 1.5]]) {
+      for (const f of [277, 330, 415, 554]) this.tone({ type: 'sawtooth', f0: f, f1: f * 0.985, dur, gain: 0.1, attack: 0.04, at });
+      this.tone({ type: 'triangle', f0: 138, f1: 136, dur, gain: 0.25, attack: 0.04, at });
+    }
+  }
+
+  /** the driver's button */
+  button() { this.tone({ type: 'square', f0: 520, f1: 780, dur: 0.09, gain: 0.12 }); }
+
   /** a hiss of air and a slide, with a thump when they shut */
   metroDoors(closing, pos) {
     this.noise({ f: 4200, q: 0.6, type: 'highpass', dur: 0.35, gain: 0.16, attack: 0.02, pos });

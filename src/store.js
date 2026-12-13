@@ -37,6 +37,9 @@ export const store = createStore({
   hunger: 20,            // half-drumsticks (20 = full)
   armor: null,           // worn armor stack ({ id, count: 1 }) or null
   chest: null,           // the open chest: { key: voxel index, slots: [27] } or null
+  sleeping: false,       // a night in bed is being shown
+  hint: null,            // what the thing in front of the player does (text), or null
+  arcade: null,          // the arcade machine being played (one of GAMES in game/arcade.js) or null
   hurtId: 0,             // increments on every hit (drives the red flash)
   hurtWhy: null,         // { text, id } why the last hearts were lost
   foodWhy: null,         // { text, id } why the last food was used up

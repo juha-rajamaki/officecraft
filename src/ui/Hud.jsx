@@ -6,6 +6,8 @@ import { itemIcon } from '../game/textures.js';
 import { Slot } from './Slot.jsx';
 import { Inventory } from './Inventory.jsx';
 import { MapView } from './MapView.jsx';
+import { ArcadeView } from './ArcadeView.jsx';
+import { Sleep } from './Sleep.jsx';
 import { Minimap } from './Minimap.jsx';
 import { Controls } from './Controls.jsx';
 import { PostFxToggle, Volume } from './Settings.jsx';
@@ -163,8 +165,15 @@ function MetroPanel() {
     <div className="metro-panel">
       <strong>{m.kmh}<small> km/h</small></strong>
       <span>{m.stopped ? 'Station' : 'Next stop'}: <b>{m.name}</b></span>
+      {m.button && <span className="metro-hint">Click the {m.button === 'stop' ? 'red' : 'green'} button to {m.button} the train · H: horn</span>}
     </div>
   );
+}
+
+/** what the thing in front of the player does */
+function Hint() {
+  const hint = useStore((s) => s.hint);
+  return hint && <div className="hint-panel">{hint}</div>;
 }
 
 function Pause({ game }) {
@@ -201,6 +210,7 @@ export function Hud({ game }) {
   const underwater = useStore((s) => s.underwater);
   const dead = useStore((s) => s.dead);
   const mapOpen = useStore((s) => s.mapOpen);
+  const arcade = useStore((s) => s.arcade);
   return (
     <>
       {underwater && <div className="underwater" />}
@@ -208,6 +218,7 @@ export function Hud({ game }) {
       <div className="crosshair" />
       <Debug />
       <MetroPanel />
+      <Hint />
       <Toast />
       <HeldName />
       <Why />
@@ -218,7 +229,9 @@ export function Hud({ game }) {
       {open && <Inventory game={game} />}
       {dead && <Death game={game} />}
       {mapOpen && <MapView game={game} />}
-      {!locked && !open && !dead && !mapOpen && <Pause game={game} />}
+      <Sleep />
+      {arcade && <ArcadeView game={game} play={arcade} />}
+      {!locked && !open && !dead && !mapOpen && !arcade && <Pause game={game} />}
     </>
   );
 }

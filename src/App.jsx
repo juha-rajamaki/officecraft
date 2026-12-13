@@ -15,7 +15,7 @@ export default function App() {
     game.current = g;
     if (import.meta.env.DEV) window.__game = g; // handy for debugging in the console
     // a dev hot reload swaps in a fresh, empty game: go back to the menu instead of playing in a void
-    if (store.get().screen !== 'menu') store.set({ screen: 'menu', locked: false, mapOpen: false, inventoryOpen: false, dead: false });
+    if (store.get().screen !== 'menu') store.set({ screen: 'menu', locked: false, mapOpen: false, inventoryOpen: false, dead: false, arcade: null, sleeping: false });
     return () => g.dispose();
   }, []);
 

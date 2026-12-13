@@ -19,6 +19,9 @@ export class Player {
     this.bounceY = null; // height of the trampoline that threw the player into the air
   }
 
+  /** the player was put somewhere: falls count from this height, whatever happened before */
+  startFall(y) { this.airMaxY = y; this.bounceY = null; }
+
   collides(world) {
     const p = this.pos;
     const x0 = Math.floor(p.x - PW), x1 = Math.floor(p.x + PW);

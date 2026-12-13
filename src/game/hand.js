@@ -24,7 +24,7 @@ function blockGeometry(id) {
 }
 
 // ---------- voxel model from pixel art ----------
-function voxelGeometry(pixels) {
+export function voxelGeometry(pixels) {
   const pos = [], col = [], idx = [];
   const has = new Set(pixels.map(([x, y]) => `${x},${y}`));
   const c = new THREE.Color();
@@ -70,6 +70,7 @@ export class Hand {
     this.armMat = new THREE.MeshBasicMaterial({ color: 0xd9a27a, fog: false });
 
     this.blockGeos = {};
+    this.props = {};      // things that are only held while playing a game: name -> object (see range.js)
     this.itemMeshes = {}; // voxel models for tools and materials, built on first use
 
     this.block = new THREE.Mesh(blockGeometry(1), this.blockMat);
@@ -109,6 +110,8 @@ export class Hand {
     this.holder.clear();
     if (!id) {
       this.holder.add(this.arm);
+    } else if (this.props[id]) {
+      this.holder.add(this.props[id]);
     } else if (ITEMS[id]) {
       this.holder.add(this.itemMesh(id));
     } else {

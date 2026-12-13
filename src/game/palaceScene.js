@@ -1,13 +1,18 @@
-// 🎬 What Frankie's Palace has besides blocks: its name in gold, the film in the cinema, clouds drifting below,
+// 🎬 What Frankie's Palace has besides blocks: its name in gold, the film in the cinema, the arcade's screens, clouds drifting below,
 // and the rule that only the black train gets you in.
 import * as THREE from 'three';
 import { SKY, SCREEN, spot, inPalace } from './palace.js';
 import { signTexture } from './metro.js';
+import { boxes } from './carriage.js';
+import { ARCADE } from './blocks.js';
+import { GAMES, FRAMES } from './arcade.js';
 
 const VISIBLE = 170;
+const GOLD = 0xe8b93c;
 const FILM_W = 300, FILM_H = 160;
 const FRAME = 1 / 15;              // seconds per film frame
 const SCENE = 9;                   // seconds per scene
+const DEMO = 0.9;                  // seconds per picture on the arcade machines
 
 // ---------------- the film: "The Black Express", four little scenes over and over ----------------
 const skyline = (g, top, bottom) => {
@@ -85,7 +90,8 @@ const SCENES = [
 ];
 
 export class PalaceScene {
-  constructor(scene) {
+  constructor(scene, world) {
+    this.world = world;
     this.group = new THREE.Group();
     this.group.visible = false;
     scene.add(this.group);
@@ -93,6 +99,7 @@ export class PalaceScene {
     this.guest = false;            // came by train (or was already here)
     this.last = null;              // the last place outside the palace's air space
     this.told = 0;
+    this.bluey = false;            // Bluey is on (see cinema.js) instead of the film
 
     // the film
     const c = document.createElement('canvas');
@@ -123,6 +130,11 @@ export class PalaceScene {
     food('JUICE & PIZZA', 5, -36, 21.44, SKY + 4.5);
     food('BUFFET', 3, -11, 4.44, SKY + 1.5);
 
+    // signs to Frankie's bedroom: over its door, and at the maze's
+    const bedroom = new THREE.MeshBasicMaterial({ map: signTexture("FRANKIE'S BEDROOM", 512, 80, 44, '#2c3f9e', '#ffe27a') });
+    this.lit.push(bedroom);
+    for (const [v, j, w] of [[-6, 24.44, 3.4], [-3, 9.44, 3]]) { const p = spot(v, j); this.add(new THREE.PlaneGeometry(w, w * 0.156), bedroom, p.x, SKY + 11.4, p.z, Math.PI); }
+
     // clouds around the island, a little below it
     const puff = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.8, depthWrite: false });
     this.cloudMat = puff;
@@ -137,6 +149,46 @@ export class PalaceScene {
       return { cloud, a: (k / 16) * Math.PI * 2, r: 1.15 + (k % 4) * 0.16, y: SKY - 8 - (k % 5) * 2 };
     });
     this.centre = spot(-5, 0);
+    this.buildArcade();
+  }
+
+  /** the arcade machines' screens, showing each game's own graphics, with its name above and the controls below */
+  buildArcade() {
+    const screen = new THREE.PlaneGeometry(1.72, 1.29), board = new THREE.PlaneGeometry(1.9, 0.42), loader = new THREE.TextureLoader();
+    this.desk = new THREE.MeshBasicMaterial({ vertexColors: true });
+    this.machines = GAMES.map((game) => {
+      const map = loader.load(`${import.meta.env.BASE_URL}arcade/${game.slug}.jpg`);
+      map.colorSpace = THREE.SRGBColorSpace;
+      map.repeat.y = 1 / FRAMES;
+      const p = spot(game.v, game.j), root = new THREE.Group(), accent = parseInt(game.accent.slice(1), 16);
+      root.position.set(p.x + game.side * 0.5, SKY + 1, p.z + 0.5);
+      root.rotation.y = (game.side * Math.PI) / 2; // z = out of the screen
+      const add = (geometry, material, y, z) => { const m = new THREE.Mesh(geometry, material); m.position.set(0, y, z); root.add(m); };
+      const rim = 0x17181c;
+      add(boxes([
+        [-1, 1, 0, 0.95, 0, 0.12, accent], [-1, 1, 0, 0.12, 0.12, 0.16, rim], [-1, 1, 0.95, 1.08, 0, 0.5, rim], [-1, 1, 0.82, 0.95, 0, 0.5, accent], // the body and the desk
+        [-1, -0.86, 1.08, 3, 0, 0.14, accent], [0.86, 1, 1.08, 3, 0, 0.14, accent], [-0.86, 0.86, 1.08, 1.16, 0, 0.1, rim], [-0.86, 0.86, 2.45, 2.56, 0, 0.14, rim],
+        [-0.86, 0.86, 2.56, 3, 0, 0.12, rim],
+        [-0.56, -0.52, 1.08, 1.24, 0.26, 0.3, 0xd5dade], [-0.6, -0.48, 1.24, 1.35, 0.22, 0.34, 0xe02b2b], // the joystick
+        [0.2, 0.32, 1.08, 1.12, 0.3, 0.42, 0xffd23a], [0.42, 0.54, 1.08, 1.12, 0.22, 0.34, 0x38b0ff], [0.64, 0.76, 1.08, 1.12, 0.3, 0.42, 0x4ee06a],
+        [-0.12, 0.12, 0.35, 0.62, 0.12, 0.14, rim], [-0.02, 0.02, 0.42, 0.56, 0.14, 0.15, GOLD], // the coin slot
+      ]), this.desk, 0, 0);
+      add(screen, new THREE.MeshBasicMaterial({ map, fog: false }), 1.805, 0.06);
+      const name = new THREE.MeshBasicMaterial({ map: signTexture(game.title, 512, 113, 56, game.accent) });
+      add(board, name, 2.78, 0.15);
+      this.group.add(root);
+      return { game, root, map, x: Math.floor(p.x), z: Math.floor(p.z) };
+    });
+  }
+
+  updateArcade(pos) {
+    const near = Math.hypot(pos.x - this.machines[0].root.position.x, pos.y - SKY, pos.z - this.machines[0].root.position.z) < 45;
+    const frame = Math.floor(this.time / DEMO);
+    this.machines.forEach(({ root, map, x, z }, k) => {
+      // a machine that someone took apart has no screen
+      root.visible = near && [0, 1].every((b) => [1, 2, 3].every((y) => this.world.get(x, SKY + y, z + b) === ARCADE));
+      map.offset.y = 1 - (((frame + k) % FRAMES) + 1) / FRAMES;
+    });
   }
 
   add(geometry, material, x, y, z, turn) {
@@ -148,7 +200,14 @@ export class PalaceScene {
   }
 
   drawFilm() {
-    const g = this.film.image.getContext('2d'), k = Math.floor(this.time / SCENE) % SCENES.length;
+    const g = this.film.image.getContext('2d');
+    if (this.bluey) { // the real thing is laid over the screen by cinema.js; this is what shows from outside the door
+      skyline(g, '#173a6b', '#3f86c9');
+      caption(g, 'NOW SHOWING', 52, 16, '#ffd9a0'); caption(g, 'BLUEY', 92, 44);
+      this.film.needsUpdate = true;
+      return;
+    }
+    const k = Math.floor(this.time / SCENE) % SCENES.length;
     SCENES[k](g, this.time % SCENE);
     this.film.needsUpdate = true;
   }
@@ -159,6 +218,8 @@ export class PalaceScene {
     this.group.visible = near;
     if (!near) return;
     for (const m of this.lit) m.color.setScalar(0.6 + 0.4 * light);
+    this.desk.color.setScalar(0.75 + 0.25 * light);
+    this.updateArcade(pos);
     this.cloudMat.color.setScalar(0.12 + 0.6 * light);
     for (const { cloud, a, r, y } of this.clouds) {
       const t = a + this.time * 0.006;

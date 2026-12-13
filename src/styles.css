@@ -12,6 +12,7 @@
 * { box-sizing: border-box; }
 html, body, #root { margin: 0; height: 100%; overflow: hidden; background: #000; }
 body { font-family: var(--font); color: var(--text); user-select: none; }
+.game-root .cinema { position: fixed !important; inset: 0; pointer-events: none; }
 .game-root, .game-root canvas { position: fixed; inset: 0; display: block; }
 
 .screen { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; }
@@ -244,3 +245,48 @@ kbd {
 .metro-panel small { font-size: 13px; }
 .metro-panel b { font-weight: 400; color: #fff; }
 .travel { margin-top: 16px; font-size: 12px; color: var(--muted); text-align: left; cursor: default; }
+
+/* ---------- the arcade ---------- */
+.arcade { background: rgba(0,0,0,.8); }
+.arcade-cabinet {
+  display: flex; flex-direction: column; width: min(96vw, 1280px); height: min(94vh, 900px);
+  border: 6px solid var(--accent-game); border-radius: 10px; overflow: hidden; background: #000;
+}
+.arcade-marquee { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 8px 14px; background: var(--accent-game); }
+.arcade-marquee h2 { font-size: 20px; color: #fff; text-shadow: 2px 2px 0 rgba(0,0,0,.4); }
+.arcade-marquee .btn { width: auto; white-space: nowrap; background: rgba(0,0,0,.45); }
+.arcade-screen { flex: 1; min-height: 0; overflow: hidden; background: #000; }
+.arcade-screen iframe { display: block; border: 0; transform-origin: 0 0; }
+.metro-panel .metro-hint { color: #ffd36b; }
+.hint-panel {
+  position: fixed; left: 50%; top: calc(50% + 100px); transform: translateX(-50%); pointer-events: none; white-space: nowrap;
+  padding: 6px 12px; font-size: 13px; color: #ffe27a; background: rgba(0,0,0,.6); border-radius: 4px;
+}
+
+/* ---------- sleeping: 7 seconds (SLEEP in Game.js) ---------- */
+.sleep { position: fixed; inset: 0; overflow: hidden; pointer-events: none; animation: sleep-out 7s linear forwards; }
+@keyframes sleep-out { 0%, 93% { opacity: 1; } 100% { opacity: 0; } }
+.sleep-lid { position: absolute; left: 0; right: 0; height: 51%; background: #05060c; }
+.sleep-lid.top { top: 0; animation: lid-top 7s ease-in-out both; }
+.sleep-lid.bottom { bottom: 0; animation: lid-bottom 7s ease-in-out both; }
+@keyframes lid-top { 0% { transform: translateY(-100%); } 6% { transform: translateY(-45%); } 9% { transform: translateY(-70%); } 15%, 18% { transform: none; } 26%, 100% { transform: translateY(-100%); } }
+@keyframes lid-bottom { 0% { transform: translateY(100%); } 6% { transform: translateY(45%); } 9% { transform: translateY(70%); } 15%, 18% { transform: none; } 26%, 100% { transform: translateY(100%); } }
+.sleep-sky { position: absolute; inset: 0; animation: sleep-sky 7s linear both; }
+@keyframes sleep-sky {
+  0%, 15% { opacity: 0; background-color: #0a1030; } 16%, 62% { opacity: 1; background-color: #0a1030; }
+  78% { background-color: #e8825a; } 92%, 100% { opacity: 1; background-color: #8fd0ff; }
+}
+.sleep-star { position: absolute; width: 4px; height: 4px; background: #fff; animation: sleep-twinkle 2s infinite alternate, sleep-stars 7s both; }
+@keyframes sleep-twinkle { to { transform: scale(.4); } }
+@keyframes sleep-stars { 0%, 60% { opacity: 1; } 76%, 100% { opacity: 0; } }
+.sleep-moon, .sleep-sun { position: absolute; width: 90px; height: 90px; }
+.sleep-moon { background: #f2f0d8; box-shadow: inset -18px -10px 0 #cfcbb0, 0 0 60px rgba(242,240,216,.5); animation: sleep-moon 7s linear both; }
+@keyframes sleep-moon { 0%, 15% { left: 8%; top: 34%; } 42% { left: 45%; top: 8%; opacity: 1; } 70%, 100% { left: 88%; top: 70%; opacity: 0; } }
+.sleep-sun { background: #ffd83a; box-shadow: 0 0 90px #ffd83a; left: 64%; animation: sleep-sun 7s ease-out both; }
+@keyframes sleep-sun { 0%, 62% { top: 105%; } 94%, 100% { top: 16%; } }
+.sleep-room { position: absolute; left: 50%; bottom: 8%; width: min(70vw, 560px); transform: translateX(-50%); }
+.sleep-room svg { width: 100%; display: block; }
+.sleep-blanket { transform-origin: 50% 100%; transform-box: fill-box; animation: sleep-breathe 1.8s ease-in-out infinite alternate; }
+@keyframes sleep-breathe { to { transform: scaleY(1.14); } }
+.sleep-z { position: absolute; left: 30%; top: 0; font-weight: 400; color: #cfe2ff; opacity: 0; animation: sleep-z 1.8s ease-out 2 both; }
+@keyframes sleep-z { 0% { opacity: 0; transform: none; } 25% { opacity: 1; } 100% { opacity: 0; transform: translate(70px, -120px); } }

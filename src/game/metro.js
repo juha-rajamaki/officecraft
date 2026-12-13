@@ -1,154 +1,34 @@
-// 🚇 The metro trains: models, doors, riding and signs. The route and timetable are in track.js.
+// 🚇 The metro trains: doors, riding, driving and signs. The route and timetable are in track.js, the carriages'
+// looks and furniture in carriage.js.
 // Inside a carriage the player moves in the carriage's own coordinates (u = forward, y = up from the
 // floor, v = right, toward the platforms), so walking around works the same at any speed and in curves.
 import * as THREE from 'three';
-import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { PW, PH } from './player.js';
+import { PW, PH, EYE } from './player.js';
 import { STATIONS, LINES, DECK, FLOOR, platformSpot, beaconSpot } from './track.js';
+import {
+  HL, HW, END, SPACING, CEIL, ROOF, WALL, DOORS, DOOR_HW, GANG_HW, POLE, ORANGE, BLACK, BUTTON, HORN, CAB, TANK,
+  boxes, carriage, doorGeometry, fishGeometry,
+} from './carriage.js';
 
 const CARS = 3;
-const SPACING = 15;                // carriage centres, along the line
-const HL = 7, HW = 2.45;           // half length and half width of a carriage
-const END = SPACING / 2;           // where one carriage's gangway meets the next
-const CEIL = 2.7, ROOF = 3;        // ceiling and roof above the floor
-const WALL = 2.25;                 // inner face of the side walls
-const DOORS = [-3.5, 3.5], DOOR_HW = 1, DOOR_H = 2.2;
-const GANG_HW = 0.8;               // half width of the gangway between carriages
 const BOGIE = 4.5;                 // the bogies sit on the line; the carriage hangs between them
 const PASSABLE = 0.6;              // how far open the doors must be to walk through
 const VISIBLE = 150;               // blocks: trains, rails and signs beyond this aren't drawn
 const HIT_SPEED = 3;               // a train faster than this hurts
+const BRAKE = 0.3;                 // how fast the driver's button stops and starts a train (share of its speed per second)
+const RESTOCK = 40;                // seconds until the kitchen brings new food
+const DESERTED = 60;               // blocks: a train left standing at a station drives on when its driver is this far away
 
 const mod = (a, n) => ((a % n) + n) % n;
 const wrapAngle = (a) => mod(a + Math.PI, 2 * Math.PI) - Math.PI;
 
-// seats: [u0, u1, v0, v1], solid up to SEAT_H
-const SEAT_H = 0.5;
-const SEATS = [[-6, -0.8, -WALL, -1.65], [0.8, 6, -WALL, -1.65], [-2, 2, 1.65, WALL]];
-
-// ---------------- geometry ----------------
-const SHADE = [0.8, 0.8, 1, 0.5, 0.65, 0.65]; // BoxGeometry order: +x -x +y -y +z -z
-
-/** one geometry out of many coloured boxes: [x0, x1, y0, y1, z0, z1, colour, yaw?, pitch?] */
-function boxes(list) {
-  const c = new THREE.Color();
-  return mergeGeometries(list.map(([x0, x1, y0, y1, z0, z1, hex, yaw = 0, pitch = 0]) => {
-    const g = new THREE.BoxGeometry(x1 - x0, y1 - y0, z1 - z0);
-    const col = [];
-    c.setHex(hex);
-    for (let i = 0; i < 24; i++) { const k = SHADE[i >> 2]; col.push(c.r * k, c.g * k, c.b * k); }
-    g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
-    if (pitch) g.rotateZ(pitch);
-    if (yaw) g.rotateY(yaw);
-    g.translate((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2);
-    return g;
-  }));
-}
-
-const DARK = 0x23262b, POLE = 0xf4c430;
-// What the trains look like. wall = inner walls, strip = a line along them, trim = thresholds
-const ORANGE = {
-  paint: 0xf26a1b, roof: 0xd9560f, wall: 0xff8a3a, strip: 0xffb27a, floor: 0xb5490c, ceil: 0xff9d57, seat: 0xe0560a, under: 0x8f3906,
-  pole: 0xffc59a, trim: 0xffc59a, door: 0xff8a3a, lamp: 0xfff0dc,
-};
-// the express is a rolling lounge: dark wood, gold, velvet, a red carpet and a starry ceiling
-const BLACK = {
-  paint: 0x17181c, roof: 0x2b2d33, wall: 0x9a6238, strip: 0xe8b93c, floor: 0x6b4630, ceil: 0x1c2768, seat: 0xb81c46, under: 0xb98a24,
-  pole: 0xe8b93c, trim: 0xe8b93c, door: 0x6e4226, lamp: 0xffd9a0, lounge: true,
-};
-// delay = where in its round trip a train starts; the two orange ones are always half a loop apart
+// delay = where in its round trip a train starts; the two orange ones are always half a loop apart.
+// driven = there is a start/stop button in its first cab
 const FLEET = [
   { name: 'Orange', look: ORANGE, line: LINES[0], delay: 0 },
   { name: 'Orange', look: ORANGE, line: LINES[0], delay: 0.5 },
-  { name: 'Black', look: BLACK, line: LINES[1], delay: 0.5 },
+  { name: 'Black', look: BLACK, line: LINES[1], delay: 0.5, driven: true },
 ];
-
-/** look = its colours; front / back: this end is a closed cab, otherwise a gangway leads to the next carriage */
-function carGeometry(look, front, back) {
-  const { paint } = look;
-  const shell = [], inner = [], glass = [], light = [], red = [];
-  shell.push([-HL, HL, -0.35, -0.05, -HW, HW, DARK], [-HL, HL, CEIL + 0.05, ROOF, -HW, HW, look.roof]);
-  inner.push([-HL, HL, -0.05, 0, -HW, HW, look.floor], [-HL, HL, CEIL, CEIL + 0.05, -HW, HW, look.ceil]);
-  for (const b of [-BOGIE, BOGIE]) shell.push([b - 1.4, b + 1.4, -0.75, -0.35, -1.3, 1.3, 0x15171a]);
-
-  // side walls: a panel, a band of windows between posts, and a strip above
-  const wall = (side, u0, u1) => {
-    const out = (a, b) => (side > 0 ? [a, b] : [-b, -a]);
-    const band = (list, y0, y1, a, b, hex, x0 = u0, x1 = u1) => list.push([x0, x1, y0, y1, ...out(a, b), hex]);
-    band(shell, 0, 1, 2.32, HW, paint); band(inner, 0, 1, WALL, 2.32, look.wall); band(inner, 0.9, 1, WALL - 0.03, WALL, look.strip);
-    band(shell, 2.1, CEIL, 2.32, HW, paint); band(inner, 2.1, CEIL, WALL, 2.32, look.wall); band(inner, 2.1, 2.16, WALL - 0.03, WALL, look.strip);
-    band(glass, 1, 2.1, 2.33, 2.37, 0xa9d4e8);
-    const n = Math.max(1, Math.round((u1 - u0) / 2.5));
-    for (let i = 0; i <= n; i++) {
-      const u = u0 + ((u1 - u0 - 0.2) * i) / n;
-      band(shell, 1, 2.1, 2.32, HW, paint, u, u + 0.2); band(inner, 1, 2.1, WALL, 2.32, look.wall, u, u + 0.2);
-    }
-  };
-  wall(-1, -HL, HL);
-  wall(1, -HL, DOORS[0] - DOOR_HW); wall(1, DOORS[0] + DOOR_HW, DOORS[1] - DOOR_HW); wall(1, DOORS[1] + DOOR_HW, HL);
-  for (const u of DOORS) {
-    shell.push([u - DOOR_HW, u + DOOR_HW, DOOR_H, CEIL, 2.32, HW, paint]);
-    inner.push([u - DOOR_HW, u + DOOR_HW, DOOR_H, CEIL, WALL, 2.32, look.wall], [u - DOOR_HW, u + DOOR_HW, 0, 0.01, 2.05, HW, look.trim]);
-    for (const s of [-1, 1]) inner.push([u + s * 1.15 - 0.03, u + s * 1.15 + 0.03, 0, CEIL, 1.4, 1.46, look.pole]);
-  }
-
-  for (const [u0, u1, v0, v1] of SEATS) {
-    inner.push([u0, u1, 0.3, SEAT_H, v0, v1, look.seat], [u0, u1, 0, 0.3, v0 + 0.1, v1 - 0.1, look.under]);
-    const back0 = v0 < 0 ? v0 : v1 - 0.1;
-    inner.push([u0, u1, SEAT_H, 1, back0, back0 + 0.1, look.seat]);
-    if (look.lounge) { // gold piping, and an armrest between every two seats
-      inner.push([u0, u1, 1, 1.04, back0, back0 + 0.1, look.trim]);
-      for (let u = u0; u <= u1 + 0.01; u += (u1 - u0) / 4) inner.push([u - 0.04, u + 0.04, SEAT_H, 0.72, v0, v1, look.trim]);
-    }
-  }
-  if (look.lounge) {
-    // a red carpet with gold edges, golden chandeliers, wall lights, and stars on the ceiling
-    inner.push([-HL + 0.2, HL - 0.2, 0, 0.012, -0.7, 0.7, 0x8e1230]);
-    for (const v of [-0.78, 0.7]) inner.push([-HL + 0.2, HL - 0.2, 0, 0.014, v, v + 0.08, look.trim]);
-    for (const u of [-4.6, 0, 4.6]) {
-      inner.push([u - 0.03, u + 0.03, CEIL - 0.18, CEIL, -0.03, 0.03, look.trim], [u - 0.4, u + 0.4, CEIL - 0.22, CEIL - 0.18, -0.4, 0.4, look.trim]);
-      for (const a of [-0.3, 0.3]) for (const b of [-0.3, 0.3]) light.push([u + a - 0.06, u + a + 0.06, CEIL - 0.32, CEIL - 0.22, b - 0.06, b + 0.06, look.lamp]);
-    }
-    for (let k = 0; k < 70; k++) {
-      const u = ((k * 0.618034) % 1) * 13.4 - 6.7, v = ((k * 0.754878) % 1) * 4.2 - 2.1, r = k % 5 ? 0.012 : 0.024;
-      light.push([u - r, u + r, CEIL - 0.008, CEIL, v - r, v + r, k % 3 ? 0xffffff : 0xffe2a0]);
-    }
-    for (const u of [-6.4, -0.4, 5.6]) light.push([u, u + 0.12, 2.2, 2.36, -WALL, -WALL + 0.08, look.lamp]);
-  } else {
-    for (const v of [-0.9, 0.65]) light.push([-HL + 0.6, HL - 0.6, CEIL - 0.04, CEIL, v, v + 0.25, look.lamp]);
-  }
-
-  // the ends
-  for (const [s, cab] of [[1, front], [-1, back]]) {
-    const u = (a, b) => (s > 0 ? [a, b] : [-b, -a]);
-    const O = u(HL - 0.08, HL), I = u(HL - 0.15, HL - 0.08);
-    const slab = (y0, y1, v0, v1) => { shell.push([...O, y0, y1, v0, v1, paint]); inner.push([...I, y0, y1, v0, v1, look.wall]); };
-    if (cab) {
-      slab(0, 1, -HW, HW); slab(2.2, CEIL, -HW, HW);
-      for (const v of [-HW, -0.1, HW - 0.2]) slab(1, 2.2, v, v + 0.2);
-      glass.push([...u(HL - 0.1, HL - 0.06), 1, 2.2, -HW, HW, 0xa9d4e8]);
-      for (const v of [-1.7, 1.7]) (s > 0 ? light : red).push([...u(HL, HL + 0.06), 0.35, 0.65, v - 0.25, v + 0.25, s > 0 ? 0xffffff : 0xff2020]);
-    } else {
-      slab(0, CEIL, -HW, -GANG_HW); slab(0, CEIL, GANG_HW, HW); slab(DOOR_H, CEIL, -GANG_HW, GANG_HW);
-      const G = u(HL, END + 0.15);
-      shell.push([...G, -0.1, 0, -GANG_HW, GANG_HW, DARK], [...G, DOOR_H, DOOR_H + 0.1, -GANG_HW - 0.1, GANG_HW + 0.1, DARK]);
-      for (const v of [-GANG_HW - 0.1, GANG_HW]) shell.push([...G, 0, DOOR_H, v, v + 0.1, DARK]);
-    }
-  }
-  return { shell: boxes(shell), inner: boxes(inner), glass: boxes(glass), light: boxes(light), red: red.length ? boxes(red) : null };
-}
-
-/** one sliding door leaf, with a window, centred on its own origin */
-function doorGeometry(colour) {
-  const h = DOOR_HW / 2;
-  return {
-    solid: boxes([
-      [-h, h, 0, 1, 2.36, 2.43, colour], [-h, h, 1.9, DOOR_H, 2.36, 2.43, colour],
-      [-h, -h + 0.14, 1, 1.9, 2.36, 2.43, colour], [h - 0.14, h, 1, 1.9, 2.36, 2.43, colour],
-    ]),
-    glass: boxes([[-h + 0.14, h - 0.14, 1, 1.9, 2.38, 2.41, 0xa9d4e8]]),
-  };
-}
 
 /** a canvas sign: white text on blue, or in other colours */
 export function signTexture(text, w, h, font, back = '#12398c', ink = '#ffffff') {
@@ -169,7 +49,7 @@ export class Metro {
   constructor(scene, world) {
     this.scene = scene;
     this.world = world;
-    this.time = 0;
+    this.time = 0;        // for the fish
     this.ride = null;     // { train, car, u, y, v, yaw } while the player is inside a carriage
     this.hitT = 0;
     this.lightLevel = -1;
@@ -184,12 +64,13 @@ export class Metro {
     this.scenery = [];         // rails and signs: { mesh, x, z }, drawn only near the player
     this.signMats = [];
 
-    this.trains = FLEET.map(({ name, look, line, delay }) => ({
+    this.trains = FLEET.map(({ name, look, line, delay, driven }) => ({
       name, line, colour: `#${look.paint.toString(16).padStart(6, '0')}`,
-      offset: line.cycle * delay,
+      offset: line.cycle * delay, clock: line.cycle * delay, // clock = where it is in the timetable, in seconds
+      driven, halted: false, power: 1, // power: 1 = keeps to the timetable, 0 = the driver has stopped it
       state: {}, wasDoors: 0, wasChime: false, clack: 0, squeal: 0,
       cars: Array.from({ length: CARS }, (_, i) => {
-        const g = carGeometry(look, i === 0, i === CARS - 1), doors = doorGeometry(look.door);
+        const g = carriage(look, i, i === 0, i === CARS - 1), doors = doorGeometry(look.door);
         const root = new THREE.Group();
         root.rotation.order = 'YZX'; // turn, then tilt on slopes
         root.add(new THREE.Mesh(g.shell, this.shellMat), new THREE.Mesh(g.inner, this.innerMat), new THREE.Mesh(g.light, this.lightMat));
@@ -205,13 +86,47 @@ export class Metro {
           root.add(leaf);
           return { leaf, side, u: u + side * (DOOR_HW / 2) };
         }));
+        const fish = g.fish.map((f) => {
+          const mesh = new THREE.Mesh(fishGeometry(f.colour), this.innerMat);
+          root.add(mesh);
+          return { ...f, mesh };
+        });
+        const food = g.food.map((f) => {
+          const mesh = new THREE.Mesh(boxes(f.boxes), this.innerMat);
+          mesh.position.set(f.u, f.y, f.v);
+          root.add(mesh);
+          return { id: f.id, u: f.u, y: f.y, v: f.v, r: f.r, h: Math.max(...f.boxes.map((b) => b[3])), mesh, back: 0 }; // back = when it is there again
+        });
+        if (driven && i === 0) this.buildButton(root);
         root.visible = false;
         scene.add(root);
-        return { root, leaves, x: 0, y: FLOOR, z: 0, yaw: 0, pitch: 0 };
+        return { root, leaves, fish, food, solids: g.solids, x: 0, y: FLOOR, z: 0, yaw: 0, pitch: 0 };
       }),
     }));
     this.buildScenery();
     this.place();
+  }
+
+  /** the driver's button, and the sign behind it: red STOP while the train runs, green START while it stands */
+  buildButton(root) {
+    const { u, y, v } = BUTTON;
+    const look = (text, back, colour) => ({
+      cap: new THREE.MeshBasicMaterial({ color: colour }), sign: new THREE.MeshBasicMaterial({ map: signTexture(text, 256, 80, 54, back) }),
+    });
+    this.buttonLooks = { stop: look('STOP', '#b3131f', 0xff2a2a), start: look('START', '#0f8a35', 0x2aff5a) };
+    const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.17, 0.12, 20), this.buttonLooks.stop.cap);
+    cap.position.set(u, y, v);
+    const sign = new THREE.Mesh(new THREE.PlaneGeometry(0.8, 0.25), this.buttonLooks.stop.sign);
+    sign.position.set(u + 0.3, y + 0.28, v);
+    sign.rotation.y = -Math.PI / 2; // facing the driver
+    root.add(cap, sign);
+    this.button = { cap, sign };
+    const horn = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.12, 0.1, 16), new THREE.MeshBasicMaterial({ color: 0xffd23a }));
+    horn.position.set(HORN.u, HORN.y, HORN.v);
+    const label = new THREE.Mesh(new THREE.PlaneGeometry(0.46, 0.17), new THREE.MeshBasicMaterial({ map: signTexture('HORN', 216, 80, 54, '#23262b', '#ffd23a') }));
+    label.position.set(HORN.u + 0.17, HORN.y + 0.36, HORN.v);
+    label.rotation.y = -Math.PI / 2;
+    root.add(horn, label);
   }
 
   // ---------------- rails and signs ----------------
@@ -300,7 +215,84 @@ export class Metro {
   reset() {
     this.ride = null;
     this.time = 0;
+    for (const t of this.trains) { t.clock = t.offset; t.halted = false; t.power = 1; for (const c of t.cars) for (const f of c.food) { f.back = 0; f.mesh.visible = true; } }
     this.place();
+    this.showButton();
+  }
+
+  // ---------------- driving ----------------
+  /** advance a train's clock: the driver's button slows it down to a standstill, and back up again */
+  run(t, dt) {
+    const s = t.state;
+    // nobody on board to start it again: it drives on by itself, so it can never get lost
+    if (t.halted && this.ride?.train !== t && (!s.stopped || t.dist > DESERTED)) { t.halted = false; this.showButton(); }
+    if (s.stopped) { // at a station a halted train waits with its doors open (and opens them again if they were closing)
+      t.power = 1;
+      t.clock += !t.halted ? dt : s.doors === 1 ? 0 : s.leaving ? -dt : dt;
+      return;
+    }
+    t.power = Math.max(0, Math.min(1, t.power + (t.halted ? -BRAKE : BRAKE) * dt));
+    t.clock += dt * t.power;
+  }
+
+  /** is the player in the driver's cab? */
+  driving() { const r = this.ride; return !!r && !!r.train.driven && r.car === 0 && r.u > CAB; }
+
+  /** is the player looking at the button, close enough to press it? */
+  atButton(player) {
+    return this.driving() && this.aim(player, [BUTTON.u - 0.25, BUTTON.y - 0.15, BUTTON.v - 0.45], [BUTTON.u + 0.35, BUTTON.y + 0.45, BUTTON.v + 0.45]) < Infinity;
+  }
+
+  /** is the player looking at the horn's button, close enough to press it? */
+  atHorn(player) {
+    return this.driving() && this.aim(player, [HORN.u - 0.18, HORN.y - 0.12, HORN.v - 0.2], [HORN.u + 0.2, HORN.y + 0.46, HORN.v + 0.24]) < Infinity;
+  }
+
+  /** the food on board that the player is looking at, or null */
+  foodAt(player) {
+    if (!this.ride) return null;
+    let best = null, near = Infinity;
+    for (const f of this.ride.train.cars[this.ride.car].food) {
+      if (!f.mesh.visible) continue;
+      const r = f.r + 0.04, d = this.aim(player, [f.u - r, f.y - 0.03, f.v - r], [f.u + r, f.y + f.h + 0.05, f.v + r]);
+      if (d < near) { near = d; best = f; }
+    }
+    return best;
+  }
+
+  /** it has been eaten: the plate stays empty for a while */
+  take(f) { f.mesh.visible = false; f.back = this.time + RESTOCK; }
+
+  /** how far away the box lo..hi (in the carriage's coordinates) is in the direction the player looks; Infinity = not
+   *  in sight, or out of reach */
+  aim(player, lo, hi) {
+    const r = this.ride, c = r.train.cars[r.car], cos = Math.cos(c.yaw), sin = Math.sin(c.yaw), level = Math.cos(player.pitch);
+    const dx = -Math.sin(player.yaw) * level, dz = -Math.cos(player.yaw) * level;
+    const du = dx * cos - dz * sin, dir = [du, Math.sin(player.pitch) - du * Math.tan(c.pitch), dx * sin + dz * cos];
+    const from = [r.u, r.y + EYE, r.v];
+    let near = 0, far = 3;
+    for (let k = 0; k < 3; k++) {
+      if (Math.abs(dir[k]) < 1e-6) { if (from[k] < lo[k] || from[k] > hi[k]) return Infinity; continue; }
+      const a = (lo[k] - from[k]) / dir[k], b = (hi[k] - from[k]) / dir[k];
+      near = Math.max(near, Math.min(a, b)); far = Math.min(far, Math.max(a, b));
+    }
+    return near <= far ? near : Infinity;
+  }
+
+  /** press the button, if the player is looking at it. Returns 'stop', 'start' or null */
+  press(player) {
+    if (!this.atButton(player)) return null;
+    const t = this.ride.train;
+    t.halted = !t.halted;
+    this.showButton();
+    return t.halted ? 'stop' : 'start';
+  }
+
+  showButton() {
+    const halted = this.trains.some((t) => t.halted), look = this.buttonLooks[halted ? 'start' : 'stop'];
+    this.button.cap.material = look.cap;
+    this.button.cap.position.y = BUTTON.y - (halted ? 0.04 : 0);
+    this.button.sign.material = look.sign;
   }
 
   /** can someone at u (with this much room needed on both sides) walk through an open door? */
@@ -311,7 +303,9 @@ export class Metro {
   /** move every carriage to where the timetable has it */
   place() {
     for (const t of this.trains) {
-      t.line.trainAt(this.time + t.offset, t.state);
+      t.line.trainAt(t.clock, t.state);
+      t.state.speed *= t.power;
+      if (t.halted && t.power > 0 && !t.state.stopped) t.state.braking = true;
       t.cars.forEach((c, i) => {
         const s = t.state.s + (1 - i) * SPACING; // the middle carriage stops at the middle of the platform
         const f = t.line.pointAt(s + BOGIE, this.p), b = t.line.pointAt(s - BOGIE, this.q);
@@ -343,6 +337,7 @@ export class Metro {
   update(dt, player, light) {
     this.time += dt;
     this.hitT = Math.max(0, this.hitT - dt);
+    for (const t of this.trains) this.run(t, dt);
     this.place();
     const p = player.pos;
 
@@ -353,6 +348,12 @@ export class Metro {
       for (const c of t.cars) {
         c.root.visible = near;
         if (near) for (const l of c.leaves) l.leaf.position.x = l.u + l.side * st.doors * (DOOR_HW - 0.05);
+        for (const f of c.food) if (!f.mesh.visible && this.time >= f.back) f.mesh.visible = true;
+        if (near) for (const f of c.fish) {
+          const a = this.time * f.speed + f.phase;
+          f.mesh.position.set(Math.sin(a) * TANK.hu, f.y + Math.sin(a * 2.3) * 0.12, TANK.v + f.v);
+          f.mesh.rotation.y = Math.cos(a) > 0 ? 0 : Math.PI; // nose first
+        }
       }
       // sounds: chime, doors, wheels on the rail joints, brakes
       const mine = this.ride?.train === t, at = mine ? null : pos;
@@ -399,8 +400,15 @@ export class Metro {
       const cab = u > 0 ? car === 0 : car === CARS - 1;
       if (cab || Math.abs(v) + PW > GANG_HW) return true;
     }
-    for (const [u0, u1, v0, v1] of SEATS) if (y < SEAT_H && u + PW > u0 && u - PW < u1 && v + PW > v0 && v - PW < v1) return true;
+    for (const [u0, u1, v0, v1, top] of train.cars[car].solids) if (y < top && u + PW > u0 && u - PW < u1 && v + PW > v0 && v - PW < v1) return true;
     return false;
+  }
+
+  /** the top of the furniture below the player at height y */
+  topBelow(r, u, y, v) {
+    let best = y;
+    for (const [u0, u1, v0, v1, top] of r.train.cars[r.car].solids) if (y < top && u + PW > u0 && u - PW < u1 && v + PW > v0 && v - PW < v1) best = Math.max(best, top);
+    return best;
   }
 
   board(train, car, u, v, player) {
@@ -445,7 +453,7 @@ export class Metro {
       const y = r.y + v.y * sdt;
       if (y <= 0) { r.y = 0; v.y = 0; player.onGround = true; }
       else if (y + PH > CEIL) v.y = Math.min(0, v.y);
-      else if (v.y < 0 && this.blocked(r, r.u, y, r.v)) { r.y = Math.max(y, SEAT_H); v.y = 0; player.onGround = true; }
+      else if (v.y < 0 && this.blocked(r, r.u, y, r.v)) { r.y = this.topBelow(r, r.u, y, r.v); v.y = 0; player.onGround = true; }
       else r.y = y;
       // through the gangway into the next carriage
       if (r.u > END && r.car > 0) this.change(r, -1);
@@ -460,7 +468,7 @@ export class Metro {
     v.x = r.vu * cos + r.vv * sin;
     v.z = -r.vu * sin + r.vv * cos;
     player.lastFall = 0;
-    player.airMaxY = player.pos.y;
+    player.startFall(player.pos.y);
     if (r.v > HW + 0.05) this.ride = null; // out of the door, onto the platform
   }
 
@@ -489,7 +497,7 @@ export class Metro {
           player.vel.y = Math.max(0, player.vel.y);
           player.onGround = true;
           player.lastFall = 0;
-          player.airMaxY = p.y;
+          player.startFall(p.y);
           return null;
         }
         // push out to the side: the nearer one, or whichever has room; else up onto the platform
@@ -497,7 +505,7 @@ export class Metro {
         this.toWorld(c, u, side * out, p);
         if (player.collides(this.world)) {
           this.toWorld(c, u, -side * out, p);
-          if (player.collides(this.world)) { this.toWorld(c, u, out, p); p.y = floor; player.airMaxY = p.y; }
+          if (player.collides(this.world)) { this.toWorld(c, u, out, p); p.y = floor; player.startFall(p.y); }
         }
         // brushing the side from the platform is harmless; standing on the track isn't
         if (t.state.speed > HIT_SPEED && this.hitT <= 0 && Math.abs(v) < HW - 0.2) { this.hitT = 1; return 'hit'; }
@@ -523,6 +531,7 @@ export class Metro {
       const t = this.ride.train, s = t.state;
       return {
         riding: true, train: t.name, stopped: s.stopped, name: STATIONS[s.stopped ? s.station : s.next].name, kmh: Math.round(s.speed * 3.6),
+        button: this.driving() ? (t.halted ? 'start' : 'stop') : null, halted: t.halted,
       };
     }
     const { station, index, dist } = this.nearestStation(pos);
@@ -534,13 +543,13 @@ export class Metro {
   departures(k) {
     const rows = new Map(); // one row per line: the train that is there, or else the next one
     for (const t of this.trains) {
-      const here = t.state.stopped && t.state.station === k, wait = t.line.arrivesIn(this.time + t.offset, k);
+      const here = t.state.stopped && t.state.station === k, wait = t.line.arrivesIn(t.clock, k);
       const row = rows.get(t.line);
       if (!row || here || (!row.here && wait !== null && wait < row.wait)) rows.set(t.line, { t, here, wait });
     }
     return [...rows.values()].map(({ t, here, wait }) => {
       const text = here ? (t.state.doors >= PASSABLE ? 'doors open' : 'at the platform')
-        : wait === null ? 'does not stop here' : wait <= 10 ? `arriving, ${Math.ceil(wait)} s` : `${Math.ceil(wait)} s`;
+        : wait === null ? 'does not stop here' : t.halted ? 'standing still' : wait <= 10 ? `arriving, ${Math.ceil(wait)} s` : `${Math.ceil(wait)} s`;
       return { name: t.name, colour: t.colour, text };
     });
   }

@@ -8,7 +8,7 @@ import {
 } from './textures.js';
 import {
   AIR, WATER, COBBLE, BLOCKS, ITEMS, SOLID, LEAVES, CHEST, BED, APPLE, DOOR, DOOR_B, DOOR_T, DOOR_B_OPEN, DOOR_T_OPEN,
-  NT, GRASS, SAND, DUPLO_GREEN, DUPLO_YELLOW, DUPLO_LIME, isBlock, isSword, isTool, isFood, isArmor,
+  NT, GRASS, SAND, DUPLO_GREEN, DUPLO_YELLOW, DUPLO_LIME, ARCADE, isBlock, isSword, isTool, isFood, isArmor,
 } from './blocks.js';
 import { hashString } from './noise.js';
 import { store, toast } from '../store.js';
@@ -20,6 +20,13 @@ import { Sound } from './sound.js';
 import { writeSave } from './save.js';
 import { Metro } from './metro.js';
 import { PalaceScene } from './palaceScene.js';
+import { Orchard } from './orchard.js';
+import { Cinema } from './cinema.js';
+import { ClawMachine } from './claw.js';
+import { Ranges } from './range.js';
+import { WaterSlide } from './slide.js';
+import { machineAt, clawAt } from './palace.js';
+import { Escalator } from './escalator.js';
 import { Vista, viewAt, VIEW_FAR } from './vista.js';
 import { STATIONS, LINES, platformSpot } from './track.js';
 import { createTerrainMaterials, createSky, GradeShader } from './shaders.js';
@@ -50,6 +57,7 @@ const AMB_NIGHT = new THREE.Color().setRGB(0.1, 0.13, 0.23);
 const GLOW = new THREE.Color(0xffc58a);
 const WATER_FOG = new THREE.Color(0x1d3f8a);
 
+const SLEEP = 7;           // seconds a night in bed takes (the animation in styles.css matches this)
 const AUTOSAVE_EVERY = 30; // seconds of play between autosaves
 const nextFrame = () => new Promise((r) => setTimeout(r, 0));
 
@@ -93,13 +101,27 @@ export class Game {
     this.enemies = new Enemies(this.scene, this.world);
     this.enemyTarget = null;
     this.metro = new Metro(this.scene, this.world);
-    this.palace = new PalaceScene(this.scene);
+    this.palace = new PalaceScene(this.scene, this.world);
+    this.orchard = new Orchard(this.scene, this.world);
+    this.apple = -1;               // the apple the player looks at
+    this.escalator = new Escalator(this.scene);
+    this.cinema = new Cinema(container);
+    this.slide = new WaterSlide(this.scene);
+    this.claw = new ClawMachine(this.scene, this.world, (id) => this.winPrize(id));
     this.vista = new Vista(this.scene, this.u, (RD - 1.5) * CS);
     this.metroInfoT = 0;
     this.sound = new Sound(store.get().volume);
     this.mobs.sfx = this.sound;
     this.enemies.sfx = this.sound;
     this.metro.sfx = this.sound;
+    this.claw.sfx = this.sound;
+    this.ranges = new Ranges(this.scene, this.world, this.hand, (text, points, best) => {
+      this.sound.thud();
+      if (best) this.sound.craft();
+      toast(text);
+    });
+    this.sleepT = 0;               // seconds of the night in bed left
+    this.slideT = 0;
     this.unsubVolume = store.subscribe(() => {
       const v = store.get().volume;
       if (v !== this.sound.volume) this.sound.setVolume(v);
@@ -251,9 +273,11 @@ export class Game {
       this.camera.updateProjectionMatrix();
       this.hand.resize();
       this.composer.setSize(window.innerWidth, window.innerHeight);
+      this.cinema.resize();
     };
     this.onKeyDown = (e) => {
       if (store.get().screen !== 'game') return;
+      if (store.get().arcade) { if (e.code === 'Escape') this.closeArcade(false); return; }
       this.sound.unlock();
       if (e.code === 'KeyM' && !store.get().inventoryOpen) { this.toggleMap(); return; }
       if (store.get().mapOpen) {
@@ -267,7 +291,8 @@ export class Game {
       }
       if (e.code === 'Space') {
         e.preventDefault();
-        if (!e.repeat) this.onSpaceTap();
+        if (this.claw.playing) { if (!e.repeat && this.claw.drop()) this.sound.button(); }
+        else if (!e.repeat) this.onSpaceTap();
       }
       this.keys.add(e.code);
       if (/^Digit[1-9]$/.test(e.code)) this.select(Number(e.code.slice(5)) - 1);
@@ -297,7 +322,7 @@ export class Game {
     };
     this.onContext = (e) => e.preventDefault();
     this.onVisibility = () => {
-      if (document.hidden) { this.sound.suspend(); this.save(); }
+      if (document.hidden) { this.cinema.update(this.player.pos, this.camera, false, store.get().volume); this.sound.suspend(); this.save(); }
       else this.sound.resume();
     };
     this.onLockChange = () => {
@@ -336,6 +361,7 @@ export class Game {
     document.removeEventListener('visibilitychange', this.onVisibility);
     this.unsubVolume();
     this.sound.dispose();
+    this.cinema.dispose();
     this.renderer.dispose();
     this.renderer.domElement.remove();
   }
@@ -370,22 +396,26 @@ export class Game {
     this.spawnPoint = save ? { ...save.spawn } : { ...s };
     Object.assign(this.player.pos, s);
     this.player.vel.x = this.player.vel.y = this.player.vel.z = 0;
-    this.player.airMaxY = s.y;
+    this.player.startFall(s.y);
     this.health = save ? save.health : MAX_HP;
     this.hunger = save ? save.hunger : MAX_FOOD;
-    this.hungerT = this.starveT = 0;
+    this.hungerT = this.starveT = this.usedRunning = this.usedHealing = 0;
     this.dead = false;
     store.set({ health: this.health, hunger: this.hunger, dead: false, hurtWhy: null, foodWhy: null });
     this.player.yaw = save ? save.yaw : Math.random() * Math.PI * 2;
     this.player.pitch = save ? save.pitch : 0;
     if (save) this.time = save.time;
     if (save) {
-      this.unstick(this.spawnPoint);
-      this.unstick(this.player.pos);
-      this.player.airMaxY = this.player.pos.y;
+      for (const p of [this.spawnPoint, this.player.pos]) { this.unstick(p); this.settle(p); }
+      this.player.startFall(this.player.pos.y);
     }
     this.saveTimer = 0;
     this.metro.reset();
+    this.claw.reset();
+    this.orchard.reset();
+    this.sleepT = 0;
+    store.set({ sleeping: false });
+    this.slide.leave();
     this.palace.arrive(this.player.pos);
     this.vista.build(this.world);
     store.set({ metro: null });
@@ -413,6 +443,14 @@ export class Game {
   }
 
   // ---------------- saving ----------------
+  /** move a loaded position down to the ground if it is now high up in the air (e.g. a save on land that is gone) */
+  settle(pos) {
+    const probe = new Player(), p = Object.assign(probe.pos, pos);
+    const held = () => probe.collides(this.world) || this.world.get(Math.floor(p.x), Math.floor(p.y), Math.floor(p.z)) !== AIR;
+    while (p.y > 1 && !held()) p.y = Math.floor(p.y) - 1;
+    if (pos.y - (p.y + 1) > 3) pos.y = p.y + 1;
+  }
+
   /** move a loaded position up out of solid blocks (e.g. a save whose spot got built over) */
   unstick(pos) {
     const probe = new Player();
@@ -606,6 +644,50 @@ export class Game {
     if (relock) this.lock();
   }
 
+  // ---------------- the arcade ----------------
+  /** a prize fell into the claw machine's chute; false = the inventory is full */
+  winPrize(id) {
+    if (inv.addItem(id)) { toast('Your inventory is full!'); return false; }
+    this.sound.craft();
+    toast(`You won: ${ITEMS[id].name}!`);
+    return true;
+  }
+
+  pickApple() {
+    this.mouse.left = this.mouse.right = this.mouse.leftPressed = this.mouse.rightPressed = false;
+    if (this.hunger < MAX_FOOD) this.feed(APPLE);
+    else if (inv.addItem(APPLE)) { toast('Your inventory is full!'); return; }
+    else { this.sound.pickup(); this.hand.swing = 1; }
+    this.orchard.pick(this.apple);
+    this.apple = -1;
+  }
+
+  /** a line of text about what is in front of the player, or null */
+  hint() {
+    if (this.claw.playing) return this.claw.hint;
+    if (this.ranges.hint) return this.ranges.hint;
+    const meal = this.metro.foodAt(this.player), t = this.target;
+    if (meal) return `Click to eat the ${ITEMS[meal.id].name.toLowerCase()}`;
+    if (this.apple >= 0) return this.hunger < MAX_FOOD ? 'Click to eat the apple' : 'Click to pick the apple';
+    if (!t || this.metro.ride) return null;
+    if (clawAt(t.x, t.y, t.z) && this.claw.whole) return 'Right click: play The Claw';
+    const machine = t.id === ARCADE && machineAt(t.x, t.y, t.z);
+    return machine ? `Right click: play ${machine.title}` : null;
+  }
+
+  /** play the game of an arcade machine, on top of this one (which is paused: the mouse isn't locked) */
+  openArcade(machine) {
+    this.keys.clear();
+    this.mouse.left = this.mouse.right = false;
+    store.set({ arcade: machine });
+    document.exitPointerLock();
+  }
+
+  closeArcade(relock) {
+    store.set({ arcade: null });
+    if (relock) this.lock();
+  }
+
   // ---------------- chests ----------------
   openChest(t) {
     const key = (t.z * W + t.x) * H + t.y;
@@ -713,12 +795,16 @@ export class Game {
     const dt = Math.min(0.05, rawDt); // clamped for stable physics
     this.last = now;
     const st = store.get();
+    if (st.arcade) { this.sound.setMuted(true); this.cinema.update(this.player.pos, this.camera, false, st.volume); return; } // all the computer's power goes to the game on the machine
     // the start menu, the loading screen and the pause menu are silent
     this.sound.setMuted(!this.started || st.screen !== 'game' || (!this.locked && !st.inventoryOpen && !st.mapOpen && !this.dead));
     if (this.started) {
-      const paused = (!this.locked && !st.inventoryOpen) || this.dead;
+      const paused = (!this.locked && !st.inventoryOpen) || this.dead || this.sleepT > 0;
+      if (this.sleepT > 0) this.updateSleep(rawDt); // real time, like its animation
       if (!paused) this.tick(dt);
       this.updateAmbience(dt, paused);
+      this.cinema.update(this.player.pos, this.camera, !paused, st.volume);
+      this.palace.bluey = this.cinema.showing;
       this.updateChunks();
       this.updateHand(dt);
     }
@@ -772,10 +858,22 @@ export class Game {
         }
       : { forward: 0, strafe: 0, jump: false, sprint: false };
     this.metro.update(dt, this.player, this.light);
+    const steer = { x: 0, z: 0 };
+    if (this.claw.playing) { // the keys move the claw, and the player stands still
+      const { yaw } = this.player, n = Math.max(1, Math.hypot(input.forward, input.strafe));
+      steer.x = (-Math.sin(yaw) * input.forward + Math.cos(yaw) * input.strafe) / n;
+      steer.z = (-Math.cos(yaw) * input.forward - Math.sin(yaw) * input.strafe) / n;
+      input.forward = input.strafe = 0; input.jump = input.sprint = false;
+    }
+    this.claw.update(dt, this.player.pos, steer);
     let inWater = false;
     if (this.metro.ride) this.metro.move(dt, input, this.player);
-    else {
+    else if (this.slide.update(dt, this.player, this.light)) {
+      this.slideT -= dt;
+      if (this.slideT <= 0) { this.slideT = 0.35; this.sound.slide(); }
+    } else {
       inWater = this.player.update(dt, input, this.world);
+      this.escalator.update(dt, this.player, this.world, this.light);
       const met = this.metro.touch(this.player);
       if (met === 'hit') { toast('Mind the train!'); this.hurt(4, null, 'hit by a train'); }
       if (met === 'board' && this.player.flying) this.setFlying(false);
@@ -783,6 +881,7 @@ export class Game {
     if (this.palace.guard(this.player, !!this.metro.ride, dt)) toast(this.palace.guest ? 'Take the train down!' : "Only the black train goes up to Frankie's Palace!");
     if (this.palace.arrived) { this.palace.arrived = false; this.world.stockPantry(); } // fresh food for every visitor
     this.palace.update(dt, this.player.pos, this.light);
+    this.orchard.update(dt, this.player.pos, this.light);
     if (this.player.flying && this.player.onGround) this.setFlying(false); // touched down
     this.updateCamera();
     this.sound.setListener(this.player.pos, EYE, this.player.yaw);
@@ -792,6 +891,8 @@ export class Game {
       this.metroInfoT = 0.1;
       const info = this.metro.info(this.player.pos);
       if (JSON.stringify(info) !== JSON.stringify(store.get().metro)) store.set({ metro: info });
+      const hint = this.hint();
+      if (hint !== store.get().hint) store.set({ hint });
     }
 
     // say so when walking onto another map
@@ -811,11 +912,12 @@ export class Game {
     if (running) this.usedRunning += dt * 2; // the extra food that running takes
     if (this.hungerT >= HUNGER_EVERY) {
       this.hungerT = 0;
-      this.setHunger(this.hunger - 1);
+      const before = this.hunger;
+      this.setHunger(before - 1);
       const why = Math.max(this.usedRunning, this.usedHealing) < HUNGER_EVERY / 4 ? 'time for a snack soon'
         : this.usedRunning > this.usedHealing ? 'running makes you hungry' : 'healing uses up food';
       this.usedRunning = this.usedHealing = 0;
-      store.set({ foodWhy: { id: (store.get().foodWhy?.id ?? 0) + 1, text: `-1 food: ${why}` } });
+      if (this.hunger < before) store.set({ foodWhy: { id: (store.get().foodWhy?.id ?? 0) + 1, text: `-1 food: ${why}` } });
       if (this.hunger === 4) toast('You are getting hungry. Eat something!');
     }
     if (this.hunger <= 0) {
@@ -847,8 +949,47 @@ export class Game {
     if (enemyHit && enemyHit.dist < nearest) { this.enemyTarget = enemyHit.enemy; nearest = enemyHit.dist; this.target = null; }
     if (mobHit && mobHit.dist < nearest) { this.mobTarget = mobHit.mob; this.enemyTarget = null; this.target = null; }
 
+    // an apple on a tree in the palace's garden: eaten at once, or kept for later
+    this.apple = this.metro.ride ? -1 : this.orchard.at(this.player.pos, dir, nearest);
+    if (this.apple >= 0) {
+      this.target = this.mobTarget = this.enemyTarget = null;
+      if (this.locked && (this.mouse.leftPressed || this.mouse.rightPressed)) this.pickApple();
+    }
+
     const st0 = store.get();
     const heldId = st0.slots[st0.selected]?.id;
+    if (this.claw.playing) { // left click = the big button, right click = stop playing
+      if (this.mouse.leftPressed && this.claw.drop()) this.sound.button();
+      if (this.mouse.rightPressed) this.claw.playing = false;
+      this.mouse.left = this.mouse.right = this.mouse.leftPressed = this.mouse.rightPressed = false;
+    }
+    // food on the tables of the black train's restaurant
+    const meal = this.locked && (this.mouse.leftPressed || this.mouse.rightPressed) && this.metro.foodAt(this.player);
+    if (meal) {
+      this.mouse.right = this.mouse.leftPressed = this.mouse.rightPressed = false;
+      if (this.feed(meal.id)) this.metro.take(meal);
+    }
+    // the horn in the black train's cab: its button, or H
+    this.hornRest = Math.max(0, (this.hornRest || 0) - dt);
+    const hornPressed = this.locked && (this.mouse.leftPressed || this.mouse.rightPressed) && this.metro.atHorn(this.player);
+    if (hornPressed) { this.mouse.right = this.mouse.leftPressed = this.mouse.rightPressed = false; this.hand.swing = 1; }
+    if ((hornPressed || (this.keys.has('KeyH') && this.metro.driving())) && !this.hornRest) { this.hornRest = 1; this.sound.horn(); }
+    // the driver's button in the black train's cab: either mouse button will do
+    if (this.locked && (this.mouse.leftPressed || this.mouse.rightPressed)) {
+      const did = this.metro.press(this.player);
+      if (did) {
+        this.mouse.right = this.mouse.leftPressed = this.mouse.rightPressed = false;
+        this.hand.swing = 1;
+        this.sound.button();
+        toast(did === 'stop' ? 'Stopping the train' : 'All aboard! Off we go');
+      }
+    }
+    // darts and archery
+    if (this.ranges.update(dt, this.player, this.camera, this.locked && this.mouse.leftPressed, this.locked && this.mouse.left, this.light)) {
+      this.sound.swing();
+      if (this.ranges.prop === 'dart') this.hand.swing = 1;
+    }
+    if (this.ranges.active) { this.mouse.leftPressed = false; this.target = null; }
     if (this.mouse.leftPressed) {
       if (this.enemyTarget) {
         if (isSword(heldId)) {
@@ -948,17 +1089,18 @@ export class Game {
   respawn() {
     const s = this.spawnPoint;
     this.metro.leave();
+    this.slide.leave();
     Object.assign(this.player.pos, s);
     this.palace.arrive(s);
     this.player.vel.x = this.player.vel.y = this.player.vel.z = 0;
-    this.player.airMaxY = s.y;
+    this.player.startFall(s.y);
     this.player.flying = false;
     this.enemies.clear();
     this.dead = false;
     this.sinceHurt = 0;
     this.setHealth(MAX_HP);
     this.setHunger(MAX_FOOD);
-    this.hungerT = this.starveT = 0;
+    this.hungerT = this.starveT = this.usedRunning = this.usedHealing = 0;
     store.set({ dead: false, flying: false, hurtWhy: null, foodWhy: null });
     this.sound.respawn();
     this.updateCamera();
@@ -972,10 +1114,11 @@ export class Game {
     if (!reg || !this.started || this.dead) return;
     const p = this.player, s = this.world.findSpawn(this.openGround(reg), reg);
     this.metro.leave();
+    this.slide.leave();
     Object.assign(p.pos, s);
     this.palace.arrive(s);
     p.vel.x = p.vel.y = p.vel.z = 0;
-    p.airMaxY = s.y;
+    p.startFall(s.y);
     if (p.flying) this.setFlying(false);
     this.enemies.clear();
     this.mobs.populate(s.x, s.z);
@@ -992,12 +1135,12 @@ export class Game {
 
   updateHand(dt) {
     const st = store.get();
-    this.hand.setItem(st.slots[st.selected]?.id ?? null);
+    this.hand.setItem(this.ranges.prop ?? st.slots[st.selected]?.id ?? null);
     const v = this.player.vel;
     this.hand.update(dt, {
       speed: Math.hypot(v.x, v.z),
       onGround: this.player.onGround,
-      swinging: this.mouse.left && this.locked,
+      swinging: this.mouse.left && this.locked && !this.ranges.active,
       light: this.light,
     });
   }
@@ -1096,6 +1239,9 @@ export class Game {
     const held = st.slots[st.selected];
     if (t && t.id === CHEST) { this.openChest(t); this.mouse.right = false; return; }
     if (t && BLOCKS[t.id].door) { this.toggleDoor(t); this.mouse.right = false; return; }
+    if (t && clawAt(t.x, t.y, t.z) && this.claw.whole) { this.claw.playing = true; this.mouse.right = false; this.sound.button(); return; }
+    const machine = t && t.id === ARCADE && machineAt(t.x, t.y, t.z);
+    if (machine) { this.openArcade(machine); return; }
     if (t && t.id === BED) { this.sleep(t); this.mouse.right = false; return; }
     if (held && isFood(held.id)) { this.eat(held.id); this.mouse.right = false; return; }
     if (held && isArmor(held.id)) {
@@ -1106,17 +1252,28 @@ export class Game {
       this.sound.craft();
       toast(`Wearing ${ITEMS[held.id].name}`);
       this.mouse.right = false;
+      return;
+    }
+    if (this.cinema.watching(this.player.pos, this.camera.position, this.camera.getWorldDirection(this._dir))) {
+      this.cinema.next();
+      this.mouse.right = false;
+      toast('Next Bluey video');
     }
   }
 
   eat(id) {
+    if (this.feed(id)) inv.consumeSelected();
+  }
+
+  /** fill the player up with some food; false = not hungry */
+  feed(id) {
     const f = ITEMS[id];
-    if (this.hunger >= MAX_FOOD && (!f.heal || this.health >= MAX_HP)) { toast("You're not hungry"); return; }
-    inv.consumeSelected();
+    if (this.hunger >= MAX_FOOD && (!f.heal || this.health >= MAX_HP)) { toast("You're not hungry"); return false; }
     this.setHunger(this.hunger + f.food);
     if (f.heal) this.setHealth(this.health + f.heal);
     this.sound.eat();
     this.hand.swing = 1;
+    return true;
   }
 
   toggleDoor(t) {
@@ -1136,13 +1293,24 @@ export class Game {
     this.spawnPoint = { x: t.x + 0.5, y: t.y + 0.6, z: t.z + 0.5 };
     if (this.dayAmt > 0.35) { toast('Respawn point set. You can only sleep at night.'); return; }
     const p = this.player.pos;
-    if (this.enemies.list.some((e) => !e.dying && Math.hypot(e.body.pos.x - p.x, e.body.pos.z - p.z) < 10)) {
+    if (this.enemies.list.some((e) => !e.dying && Math.abs(e.body.pos.y - p.y) < 10 && Math.hypot(e.body.pos.x - p.x, e.body.pos.z - p.z) < 10)) {
       toast(`Respawn point set. You can't sleep with a ${this.mode === 'duplo' ? 'dinosaur' : 'Gloom'} nearby!`);
       return;
     }
-    this.time = 0.02; // sunrise
+    // a few seconds of sleep (see Sleep.jsx), then it is morning
+    this.sleepT = SLEEP;
+    this.keys.clear();
     this.enemies.clear();
-    this.updateSky();
+    this.sound.lullaby();
+    store.set({ sleeping: true, hint: null });
+  }
+
+  updateSleep(dt) {
+    this.sleepT = Math.max(0, this.sleepT - dt);
+    if (this.sleepT < 1 && this.time !== 0.02) { this.time = 0.02; this.updateSky(); } // sunrise, behind the closed curtain
+    if (this.sleepT > 0) return;
+    this.mouse.leftPressed = this.mouse.rightPressed = this.mouse.left = this.mouse.right = false;
+    store.set({ sleeping: false });
     this.save();
     toast('Good morning! Respawn point set.');
   }
@@ -1163,7 +1331,7 @@ export class Game {
     const held = st.slots[st.selected];
     const t = this.target;
     if (!held || !t || (!isBlock(held.id) && held.id !== DOOR)) return;
-    if (t.id === CHEST || t.id === BED || BLOCKS[t.id].door) return; // those are used, not built on
+    if (t.id === CHEST || t.id === BED || BLOCKS[t.id].door || (t.id === ARCADE && machineAt(t.x, t.y, t.z))) return; // those are used, not built on
     const x = t.x + t.nx, y = t.y + t.ny, z = t.z + t.nz;
     const free = (yy) => {
       if (x < 0 || z < 0 || x >= W || z >= D || yy < 1 || yy >= H) return false;

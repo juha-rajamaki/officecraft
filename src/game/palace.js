@@ -7,6 +7,7 @@ import {
   DUPLO_ORANGE, DUPLO_BROWN, DUPLO_LIME,
 } from './blocks.js';
 import { makeNoise2D } from './noise.js';
+import { GAMES } from './arcade.js';
 
 const OX = 512;                    // corner of the Flatlands
 // Palace coordinates: v = blocks east of the orange track (the black one passes at v = 10), j = blocks south
@@ -34,6 +35,31 @@ const DOME_V = -14, DOME_R = 8.5;
 // the cinema's screen, for the film: just in front of the west wall
 export const SCREEN = { v: V0 + 1.55, j: -22, y: G + 6.9, w: 18, h: 9.6 };
 const RAINBOW = [DUPLO_RED, DUPLO_ORANGE, DUPLO_YELLOW, DUPLO_LIME, DUPLO_GREEN, DUPLO_BLUE];
+
+/** the middle of the claw machine (see claw.js): three by three blocks in the middle of the arcade */
+export const CLAW = { v: -6, j: 21 };
+/** is the block at (x, y, z) part of the claw machine? */
+export const clawAt = (x, y, z) => y > G && y < G + 5 && Math.abs(x - OX - X0 - CLAW.v) < 2 && Math.abs(z - Z0 - CLAW.j) < 2;
+
+/** darts and archery (see range.js), in the hall with the ball pit: the target hangs on the side of block column (v, j)
+ *  that side points to, h above the floor; mat = [v0, v1, j0, j1], where to stand; boardUp/Off = where the score board is */
+export const RANGES = [
+  { kind: 'darts', v: -14, j: 17, side: -1, h: 1.75, radius: 0.55, mat: [-20, -17.4, 15.4, 18.6], colour: 0x2f6fe0, boardUp: 0.25, boardOff: -1.6 },
+  { kind: 'archery', v: -29, j: 18, side: 1, h: 1.75, radius: 1.1, mat: [-17.2, -14.6, 16.2, 19.4], colour: 0xc0282f, boardUp: 1.9, boardOff: 0 },
+];
+
+/** the water slide (see slide.js): points along it, as [v, j, height above the terrace], from its tower into the pool */
+export const SLIDE = [[-41.3, -24, 8], [-38.5, -24.2, 7.3], [-36, -22, 6.2], [-36.6, -18.6, 5], [-40, -17.2, 3.9], [-42.6, -15.3, 2.8], [-42.8, -12, 1.5], [-41.6, -9, 0.35]];
+
+/** is this point inside the cinema? */
+export const inCinema = (p) => {
+  const v = p.x - OX - X0, j = p.z - Z0;
+  return v > V0 + 1 && v < V1 && j > -J1 + 1 && j < -HALL && p.y >= G && p.y < ROOF;
+};
+
+/** the arcade machine that the block at (x, y, z) belongs to, or undefined */
+export const machineAt = (x, y, z) => y > G && y < G + 4
+  ? GAMES.find((m) => x === OX + X0 + m.v && (z === Z0 + m.j || z === Z0 + m.j + 1)) : undefined;
 
 /** build the palace. Returns the voxel indices of its glass, which stays glass in the Duplo world too. */
 export function buildPalace(world, W, H) {
@@ -180,24 +206,21 @@ export function buildPalace(world, W, H) {
     const r = Math.round(Math.hypot(v + 22, y - G));
     if (r >= 4 && r <= 7) put(v, 20, y, RAINBOW[7 - r]);
   }
+  box(-29, -29, 16, 20, G + 1, G + 4, PLANKS);                                   // behind the archery target (see RANGES)
+  lamp(-29, 18, G + 5); lamp(MIDW, 17, G + 5);                                   // light on both targets
   door(-26, -24, HALL, G + 1);
 
-  // ---- playroom 2: the arcade, with a giant chessboard ----
+  // ---- playroom 2: the arcade ----
   floor(MIDW + 1, V1 - 1, P0, P1, G, DUPLO_BLUE, DUPLO_YELLOW);
   box(MIDW + 1, V1 - 1, P0, P1, UP, UP, PLANKS);
-  for (const [k, j] of [13, 17, 21, 25, 29].entries()) for (const s of [0, 1]) {
-    const v = s ? V1 - 1 : MIDW + 1;
-    put(v, j, G + 1, RAINBOW[(k + s * 3) % 6]); put(v, j, G + 2, ARCADE); put(v, j, G + 3, RAINBOW[(k + s * 3) % 6]);
-    put(v + (s ? -2 : 2), j, G + 1, CUSHION);
+  for (const { v, j, side } of GAMES) { // the machines; their screens and names are in palaceScene.js
+    box(v, v, j, j + 1, G + 1, G + 3, ARCADE);
+    box(v + side * 2, v + side * 2, j, j + 1, G + 1, G + 1, CUSHION);
   }
-  for (let a = 0; a < 8; a++) for (let b = 0; b < 8; b++) {
-    const v = -10 + a, j = 18 + b;
-    put(v, j, G, (a + b) % 2 ? DUPLO_WHITE : DUPLO_BROWN);
-    const side = b < 2 ? DUPLO_WHITE : b > 5 ? DUPLO_RED : null;
-    if (side === null) continue;
-    put(v, j, G + 1, side);
-    if (b === 0 || b === 7) put(v, j, G + 2, a === 3 || a === 4 ? GOLD_BLOCK : side); // king and queen wear gold
-  }
+  box(CLAW.v - 1, CLAW.v + 1, CLAW.j - 1, CLAW.j + 1, G + 1, G + 1, DUPLO_RED);  // the claw machine: prizes behind glass
+  box(CLAW.v - 1, CLAW.v + 1, CLAW.j - 1, CLAW.j + 1, G + 2, G + 3, GLASS);
+  box(CLAW.v - 1, CLAW.v + 1, CLAW.j - 1, CLAW.j + 1, G + 4, G + 4, DUPLO_RED);
+  lamp(CLAW.v, CLAW.j, G + 4);
   door(-4, -2, HALL, G + 1); door(MIDW, MIDW, 12, G + 1);
   for (const v of [-10, -2]) for (const j of [14, 22, 30]) lamp(v, j, UP);
 
@@ -212,8 +235,10 @@ export function buildPalace(world, W, H) {
   box(MIDW + 1, V1 - 1, 25, 25, UP + 1, ROOF - 1, MARBLE);
   door(-7, -5, 25, UP + 1);
   box(MIDW + 1, V1 - 1, 26, P1, UP, UP, CARPET);
-  for (const v of [-11, -10, -1, 0]) put(v, 32, UP + 1, BED);
-  for (const v of [-12, -9, -2, 1]) { put(v, 32, UP + 1, GOLD_BLOCK); put(v, 32, UP + 2, LAMP); world.addLight(OX + X0 + v, UP + 2, Z0 + 32); }
+  for (const v of [-1, 0]) put(v, 32, UP + 1, BED);
+  box(-12, -10, 30, 32, UP + 1, UP + 1, BED);                                   // Frankie's own big bed
+  box(-12, -10, P1, P1, UP + 1, UP + 2, GOLD_BLOCK);
+  for (const v of [-13, -9, -2, 1]) { put(v, 32, UP + 1, GOLD_BLOCK); put(v, 32, UP + 2, LAMP); world.addLight(OX + X0 + v, UP + 2, Z0 + 32); }
   for (const v of [-10, -2]) for (const j of [12, 18, 28]) lamp(v, j, ROOF);
   for (const j of [14, 22, 30]) lamp(-22, j, ROOF);
 
@@ -225,6 +250,11 @@ export function buildPalace(world, W, H) {
   box(-41, -41, 15, 15, G + 1, G + 2, MARBLE);                                  // the diving board
   box(-41, -41, 11, 15, G + 3, G + 3, DUPLO_WHITE);
   put(-41, 16, G + 1, MARBLE); put(-42, 15, G + 2, MARBLE); put(-42, 15, G + 1, MARBLE); put(-42, 16, G + 1, MARBLE);
+  for (let y = G + 1; y <= G + 8; y++) {                                        // the water slide's tower
+    box(-44, -42, -24, -22, y, y, RAINBOW[(y - G - 1) % 6]);
+    put(-43, -25, y, LADDER);
+  }
+  box(-44, -42, -22, -22, G + 9, G + 9, DUPLO_WHITE); box(-44, -44, -24, -22, G + 9, G + 9, DUPLO_WHITE); put(-42, -23, G + 9, DUPLO_WHITE);
   const parasol = (v, j, y, colour) => {
     box(v, v, j, j, y + 1, y + 3, LOG);
     box(v - 1, v + 1, j - 1, j + 1, y + 4, y + 4, colour);
@@ -239,7 +269,7 @@ export function buildPalace(world, W, H) {
   box(-39, -33, 22, 24, G + 4, G + 4, DUPLO_ORANGE);
   lamp(-36, 23, G + 4);
 
-  // the sky terrace's seats look east, over the Flatlands to the mountain
+  // the sky terrace's seats look east, over the Flatlands
   for (const j of [-15, -5, 5, 15]) {
     parasol(19, j, UP, RAINBOW[(j + 15) / 10]);
     for (const b of [-2, 2]) for (const v of [23, 24]) put(v, j + b, UP + 1, CUSHION);
@@ -252,20 +282,42 @@ export function buildPalace(world, W, H) {
     let x = v;
     for (let k = 1; k <= tall; k++) { if (k === tall - 2) x += lean; put(x, j, y + k, LOG); }
     const top = y + tall + 1;
-    const frond = (a, b, h) => { if (top + h < H && get(x + a, j + b, top + h) === AIR) put(x + a, j + b, top + h, LEAVES); };
+    const frond = (a, b, h) => { if (top + h < H && !built(x + a, j + b) && get(x + a, j + b, top + h) === AIR) put(x + a, j + b, top + h, LEAVES); };
     frond(0, 0, 0);
     for (const [a, b] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
       frond(a, b, 0); frond(a * 2, b * 2, 0); frond(a * 3, b * 3, -1); frond(a * 4, b * 4, -2);
     }
     for (const a of [-1, 1]) for (const b of [-1, 1]) { frond(a, b, 0); frond(a * 2, b * 2, -1); frond(a * 3, b * 3, -2); }
   };
-  for (const [v, j] of [[-47, -17], [-47, 17], [-40, -20], [-39, 30], [-38, -32], [-33, -28], [-22, -44], [-12, 44], [-4, -44], [-22, 44], [2, 46], [20, -36], [21, 36], [30, -29], [31, 29], [32, -22], [32, 22], [20, -46], [19, 47]]) {
+  for (const [v, j] of [[-47, -17], [-47, 17], [-39, 30], [-38, -32], [-33, -28], [-22, -44], [-12, 44], [-4, -44], [-22, 44], [2, 46], [20, -36], [21, 36], [30, -29], [31, 29], [32, -22], [32, 22], [20, -46], [19, 47]]) {
     palm(v, j, G, 6 + Math.abs(v + j) % 3, (v + j) % 2 ? 1 : -1);
   }
   for (const j of [-20, -10, 0, 10, 20]) palm(10, j, UP, 5, 0);
   for (const [v, j] of [[-47, -8], [-47, 8], [-35, -25], [-35, 27], [-14, -41], [-14, 40], [17, -30], [17, 30], [34, -14], [34, 14], [36, -5], [36, 9]]) {
     if (!isle(v, j) || get(v, j, G + 1) !== AIR) continue;
     put(v, j, G + 1, MARBLE); put(v, j, G + 2, MARBLE); lamp(v, j, G + 3);
+  }
+
+  // ---- apple trees all over the garden; their apples are in orchard.js ----
+  world.apples = [];
+  const appleTree = (v, j) => {
+    for (let b = -2; b <= 2; b++) for (let a = -2; a <= 2; a++) {
+      if (!isle(v + a, j + b) || get(v + a, j + b, G) !== GRASS) return false;
+      for (let y = G + 1; y <= G + 8; y++) if (get(v + a, j + b, y) !== AIR) return false;
+    }
+    for (let b = -2; b <= 2; b++) for (let a = -2; a <= 2; a++) {
+      const corner = Math.abs(a) === 2 && Math.abs(b) === 2;
+      for (const y of [G + 4, G + 5]) if (!corner) put(v + a, j + b, y, LEAVES);
+      if (Math.abs(a) + Math.abs(b) < 3 && Math.max(Math.abs(a), Math.abs(b)) < 2) put(v + a, j + b, G + 6, LEAVES);
+      if (a === 0 || b === 0) { if (Math.abs(a + b) < 2) put(v + a, j + b, G + 7, LEAVES); }
+      if (!corner && (a || b) && (a * 3 + b * 5 + v + j + 100) % 3 === 0) { const p = spot(v + a, j + b); world.apples.push({ x: p.x, y: G + 3.78, z: p.z }); }
+    }
+    box(v, v, j, j, G + 1, G + 5, LOG);
+    return true;
+  };
+  // rows, each tree moved a little if something is in its way
+  for (let j = -52; j <= 52; j += 7) for (let v = -46; v <= 38; v += 7) {
+    [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1], [2, 1], [-2, -1]].some(([a, b]) => appleTree(v + a, j + b));
   }
 
   // ---- food, in chests: they are filled up again whenever someone arrives ----
