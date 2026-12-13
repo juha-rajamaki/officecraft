@@ -154,6 +154,7 @@ export class Ranges {
     if (!this.group.visible) { this.active = null; return false; }
     this.mat.color.setScalar(0.5 + 0.5 * light);
     this.rest = Math.max(0, this.rest - dt);
+    if (this.flying.some((f) => f.last)) this.rest = Math.max(this.rest, 0.1); // the round isn't over until it lands
     this.fly(dt);
 
     camera.getWorldDirection(this.dir);

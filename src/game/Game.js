@@ -279,6 +279,7 @@ export class Game {
       if (store.get().screen !== 'game') return;
       if (store.get().arcade) { if (e.code === 'Escape') this.closeArcade(false); return; }
       this.sound.unlock();
+      if (this.sleepT > 0) return; // fast asleep
       if (e.code === 'KeyM' && !store.get().inventoryOpen) { this.toggleMap(); return; }
       if (store.get().mapOpen) {
         if (e.code === 'Escape') this.closeMap(false);
@@ -331,7 +332,7 @@ export class Game {
         this.keys.clear(); this.mouse.left = this.mouse.right = false;
         if (!store.get().inventoryOpen) this.save(); // paused: a good moment to save
       }
-      store.set({ locked: this.locked });
+      store.set(this.locked ? { locked: true } : { locked: false, hint: null });
     };
 
     window.addEventListener('resize', this.onResize);
@@ -520,6 +521,7 @@ export class Game {
     const now = performance.now();
     this.spaceTaps = (this.spaceTaps || []).filter((t) => now - t < 600);
     this.spaceTaps.push(now);
+    if (this.slide.riding) return; // no taking off halfway down the slide
     if (this.spaceTaps.length >= 3) {
       this.spaceTaps = [];
       if (this.metro.ride) { toast("You can't fly inside the metro"); return; }
@@ -1090,6 +1092,7 @@ export class Game {
     const s = this.spawnPoint;
     this.metro.leave();
     this.slide.leave();
+    this.claw.playing = false;
     Object.assign(this.player.pos, s);
     this.palace.arrive(s);
     this.player.vel.x = this.player.vel.y = this.player.vel.z = 0;
@@ -1111,10 +1114,11 @@ export class Game {
   /** travel to another map (from the pause menu) and play on there */
   travel(kind) {
     const reg = REGIONS.find((r) => r.kind === kind);
-    if (!reg || !this.started || this.dead) return;
+    if (!reg || !this.started || this.dead || this.sleepT > 0) return;
     const p = this.player, s = this.world.findSpawn(this.openGround(reg), reg);
     this.metro.leave();
     this.slide.leave();
+    this.claw.playing = false;
     Object.assign(p.pos, s);
     this.palace.arrive(s);
     p.vel.x = p.vel.y = p.vel.z = 0;

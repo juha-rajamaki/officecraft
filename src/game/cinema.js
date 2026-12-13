@@ -43,6 +43,7 @@ export class Cinema {
     f.width = PX_W; f.height = PX_H;
     f.title = 'Bluey';
     f.allow = 'autoplay; encrypted-media';
+    f.setAttribute('sandbox', 'allow-scripts allow-same-origin allow-presentation'); // it can't leave its frame or open windows
     f.referrerPolicy = 'strict-origin-when-cross-origin'; // YouTube wants to know which site it is on
     const q = new URLSearchParams({
       list: PLAYLIST, enablejsapi: 1, origin: window.location.origin, controls: 0, disablekb: 1, fs: 0, playsinline: 1, rel: 0, loop: 1, iv_load_policy: 3,
